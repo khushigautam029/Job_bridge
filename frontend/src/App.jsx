@@ -41,6 +41,7 @@ import NotFound from "./pages/NotFound";
 
 import ApplicationPlans from "./pages/candidate/ApplicationPlans";
 import MySubscription from "./pages/candidate/MySubscription";
+import Messages from "./pages/Messages";
 import PaymentCancel from "./pages/candidate/PaymentCancel";
 import PaymentSuccess from "./pages/candidate/PaymentSuccess";
 import Candidates from "./pages/recruiter/Candidate";
@@ -231,6 +232,7 @@ const App = () => {
                         <Route path="settings" element={<CandidateSettings />} />
                         <Route path="application-plans" element={<ApplicationPlans />} />
                         <Route path="subscription" element={<MySubscription />} />
+                        <Route path="messages" element={<Messages />} />
                     </Route>
                 </Route>
 
@@ -247,6 +249,7 @@ const App = () => {
                         <Route path="post-job" element={<PostJob />} />
                         <Route path="profile" element={<RecruiterProfile />} />
                         <Route path="settings" element={<RecruiterSetting />} />
+                        <Route path="messages" element={<Messages recruiter />} />
                     </Route>
                 </Route>
 

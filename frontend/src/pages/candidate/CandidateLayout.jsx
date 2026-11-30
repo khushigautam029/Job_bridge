@@ -6,6 +6,7 @@ import {
     FileText,
     LogOut,
     Menu,
+    MessageCircle,
     Search,
     Settings,
     Trash2,
@@ -401,6 +402,16 @@ const CandidateLayout = () => {
                                                     hover:text-indigo-600"
                         >
                             <Wallet size={21} strokeWidth={1.8} />
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => navigate("/candidate/messages")}
+                            title="Messages"
+                            aria-label="Messages"
+                            className={`relative flex h-10 w-10 items-center justify-center rounded-lg transition ${location.pathname.startsWith("/candidate/messages") ? "bg-indigo-50 text-indigo-600" : "text-slate-600 hover:bg-indigo-50 hover:text-indigo-600"}`}
+                        >
+                            <MessageCircle size={21} strokeWidth={1.8} />
+                            <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full border border-white bg-indigo-500" />
                         </button>
                         {/* DARK MODE TOGGLE
                         <button

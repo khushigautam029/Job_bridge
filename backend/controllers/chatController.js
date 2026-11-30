@@ -1,4 +1,5 @@
 
+import { getIO } from "../config/socket.js";
 import {
     Application,
     CandidateProfile,
@@ -401,6 +402,21 @@ export const sendMessage = async (req, res, next) => {
                     },
                 ],
             }
+        );
+        
+        // Identify the receiver of this message
+        const receiverUserId =
+            Number(req.user.id) === Number(participants.candidateUserId)
+                ? participants.recruiterUserId
+                : participants.candidateUserId;
+
+        // Get Socket.IO instance
+        const io = getIO();
+
+        // Send the message instantly to the receiver
+        io.to(`user_${receiverUserId}`).emit(
+            "chat:new_message",
+            savedMessage
         );
 
         return res.status(201).json({

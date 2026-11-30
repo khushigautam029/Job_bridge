@@ -85,20 +85,20 @@ form label:has(+ div:has(textarea[required]))::after {
 }
 
 /* Preserve validation visibility in dark mode. */
-html.dark .field-invalid {
+/* html.dark .field-invalid {
     border-color: #ef4444 !important;
     background-color: #451a1a !important;
     color: #fee2e2 !important;
-}
+} */
 
-html.dark .field-invalid:focus {
+/* html.dark .field-invalid:focus {
     border-color: #ef4444 !important;
     --tw-ring-color: rgb(153 27 27) !important;
 }
 
 html.dark .field-error {
     color: #fca5a5;
-}
+} */
 
 @keyframes savePop {
     0% {
