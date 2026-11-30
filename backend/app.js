@@ -13,6 +13,7 @@ import candidateExperienceRoutes from "./routes/candidateExperienceRoutes.js";
 import candidateProjectRoutes from "./routes/candidateProjectRoutes.js";
 import candidateRoutes from "./routes/candidateRoutes.js";
 import candidateSkillRoutes from "./routes/candidateSkillRoutes.js";
+import chatRoutes from "./routes/chatRoutes.js";
 import companyRoutes from "./routes/companyRoutes.js";
 import dashboardRoutes from "./routes/dashboardRoutes.js";
 import interviewRoutes from "./routes/interviewRoutes.js";
@@ -109,6 +110,7 @@ app.use("/api/ai", aiRoutes);
 
 //Payment
 app.use("/api/payment",paymentRoutes);
+app.use("/api/chat", chatRoutes);
 
 app.use(notFoundMiddleware);
 app.use(errorMiddleware);

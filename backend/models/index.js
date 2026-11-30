@@ -10,6 +10,8 @@ import CandidatePlan from "./CandidatePlan.js";
 import CandidateProfile from "./CandidateProfile.js";
 import CandidateProject from "./CandidateProject.js";
 import CandidateSkill from "./CandidateSkill.js";
+import ChatConversation from "./ChatConversation.js";
+import ChatMessage from "./ChatMessage.js";
 import Company from "./Company.js";
 import Interview from "./Interview.js";
 import Job from "./Job.js";
@@ -458,10 +460,47 @@ Application.belongsTo(CandidatePlan, {
     as: "candidatePlan",
 });
 
+// Chat Conversation Associations
+
+Application.hasOne(ChatConversation, {
+    foreignKey: "applicationId",
+    as: "chatConversation",
+    onDelete: "CASCADE",
+});
+
+ChatConversation.belongsTo(Application, {
+    foreignKey: "applicationId",
+    as: "application",
+});
+
+ChatConversation.hasMany(ChatMessage, {
+    foreignKey: "conversationId",
+    as: "messages",
+    onDelete: "CASCADE",
+});
+
+ChatMessage.belongsTo(ChatConversation, {
+    foreignKey: "conversationId",
+    as: "conversation",
+});
+
+// Chat Message User Associations
+
+User.hasMany(ChatMessage, {
+    foreignKey: "senderId",
+    as: "sentChatMessages",
+});
+
+ChatMessage.belongsTo(User, {
+    foreignKey: "senderId",
+    as: "sender",
+});
+
 
 export {
     AiConversation, AiMessage, Application, ApplicationPassPlan, ApplicationStatusHistory, AtsAnalysis, CandidateEducation, CandidateExperience, CandidatePlan, CandidateProfile, CandidateProject,
-    CandidateSkill, Company, Interview, Job, JobCategory, JobSkill, MockInterview, MockInterviewQuestion, MockInterviewReport, Notification, Payment, RecruiterProfile,
+    CandidateSkill, ChatConversation,
+    ChatMessage, Company, Interview, Job, JobCategory, JobSkill, MockInterview, MockInterviewQuestion, MockInterviewReport, Notification, Payment, RecruiterProfile,
     SavedJob, Skill, User, UserPreference
 };
 
