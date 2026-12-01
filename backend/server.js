@@ -5,7 +5,7 @@ import { createServer } from "http";
 import app from "./app.js";
 import sequelize from "./config/database.js";
 import initializeSocket from "./config/socket.js";
-import startAiMessageCleanup from "./jobs/aiMessageCleanup.js";
+// import startAiMessageCleanup from "./jobs/aiMessageCleanup.js";
 import "./models/index.js";
 
 const PORT = process.env.PORT || 5000;
@@ -18,7 +18,7 @@ const startServer = async () => {
         console.log("MySQL database connected successfully");
 
         // Start AI message cleanup
-        await startAiMessageCleanup();
+        // --------------------------------   await startAiMessageCleanup();
 
         // Create HTTP server
         const httpServer = createServer(app);

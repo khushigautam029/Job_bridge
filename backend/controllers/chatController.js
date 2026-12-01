@@ -1,431 +1,308 @@
-
-import { getIO } from "../config/socket.js";
+import { randomUUID } from "crypto";
+import { mkdir, unlink, writeFile } from "fs/promises";
+import path from "path";
+import { Op } from "sequelize";
+import { getIOIfInitialized } from "../config/socket.js";
 import {
     Application,
     CandidateProfile,
     ChatConversation,
     ChatMessage,
+    Company,
+    Interview,
     Job,
     RecruiterProfile,
     User,
 } from "../models/index.js";
+import {
+    canRequestChat,
+    getApplicationContext,
+    getApplicationParticipants,
+    getConversationContext,
+    hasCompletedInterview,
+    isConversationParticipant,
+} from "../utils/chatAccess.js";
+import { chatUploadDirectory, resolveChatAttachmentPath } from "../utils/chatStorage.js";
 
-// Get candidate and recruiter User IDs from an application
-const getApplicationParticipants = async (applicationId) => {
-    const application = await Application.findByPk(applicationId, {
-        include: [
-            {
-                model: CandidateProfile,
-                as: "candidate",
-                include: [
-                    {
-                        model: User,
-                        as: "user",
-                        attributes: ["id"],
-                    },
-                ],
-            },
-            {
-                model: Job,
-                as: "job",
-                include: [
-                    {
-                        model: RecruiterProfile,
-                        as: "recruiter",
-                        include: [
-                            {
-                                model: User,
-                                as: "user",
-                                attributes: ["id"],
-                            },
-                        ],
-                    },
-                ],
-            },
-        ],
-    });
+const applicationIncludes = ({ recruiterId } = {}) => [
+    { model: CandidateProfile, as: "candidate", include: [{ model: User, as: "user", attributes: ["id", "name"] }] },
+    { model: Job, as: "job", ...(recruiterId ? { where: { recruiterId }, required: true } : {}), include: [
+        { model: RecruiterProfile, as: "recruiter", include: [{ model: User, as: "user", attributes: ["id", "name"] }] },
+        { model: Company, as: "company", attributes: ["id", "name", "logo"] },
+    ] },
+    { model: Interview, as: "interviews", attributes: ["id", "status", "scheduledAt"] },
+    { model: ChatConversation, as: "chatConversation" },
+];
 
-    if (!application) {
-        return null;
-    }
+const buildInboxEntry = async (application, userId) => {
+    const conversation = application.chatConversation;
+    const participants = getApplicationParticipants(application);
+    const recruiter = Number(userId) === Number(participants.recruiterUserId);
+    const otherUser = recruiter ? application.candidate?.user : application.job?.recruiter?.user;
+    const lastMessage = conversation
+        ? await ChatMessage.findOne({ where: { conversationId: conversation.id }, attributes: { exclude: ["attachmentPath"] }, order: [["createdAt", "DESC"]], include: [{ model: User, as: "sender", attributes: ["id", "name"] }] })
+        : null;
+    const unreadCount = conversation
+        ? await ChatMessage.count({ where: { conversationId: conversation.id, senderId: { [Op.ne]: userId }, isRead: false } })
+        : 0;
 
     return {
-        application,
-        candidateUserId: application.candidate?.user?.id,
-        recruiterUserId: application.job?.recruiter?.user?.id,
+        application: {
+            id: application.id,
+            status: application.status,
+            interviewCompleted: hasCompletedInterview(application),
+            appliedAt: application.appliedAt,
+        },
+        job: {
+            id: application.job?.id,
+            title: application.job?.title,
+            company: application.job?.company ? {
+                id: application.job.company.id,
+                name: application.job.company.name,
+                logo: application.job.company.logo,
+            } : null,
+        },
+        person: {
+            id: otherUser?.id,
+            name: otherUser?.name || "JobBridge member",
+            profileImage: recruiter ? application.candidate?.profileImage : null,
+        },
+        conversation: conversation ? {
+            id: conversation.id,
+            status: conversation.status,
+            approvedAt: conversation.approvedAt,
+            createdAt: conversation.createdAt,
+            unreadCount,
+            lastMessage,
+        } : null,
     };
 };
 
-// Check whether the logged-in user belongs to this conversation
-const isConversationParticipant = (conversation, userId, participants) => {
-    return (
-        Number(userId) === Number(participants.candidateUserId) ||
-        Number(userId) === Number(participants.recruiterUserId)
-    );
+const findAuthorizedConversation = async (conversationId, userId) => {
+    const context = await getConversationContext(conversationId);
+    if (!context || !isConversationParticipant(userId, context.participants)) return null;
+    return context;
 };
 
-// 1. Create conversation (Recruiter only)
-export const createConversation = async (req, res, next) => {
+export const getInbox = async (req, res, next) => {
     try {
-        const { applicationId } = req.body;
-
-        if (!applicationId) {
-            return res.status(400).json({
-                success: false,
-                message: "Application ID is required",
+        let applications;
+        if (req.user.role === "CANDIDATE") {
+            const candidate = await CandidateProfile.findOne({ where: { userId: req.user.id }, attributes: ["id"] });
+            if (!candidate) return res.json({ success: true, available: [], conversations: [], requests: [] });
+            applications = await Application.findAll({
+                where: { candidateId: candidate.id, status: { [Op.in]: ["SHORTLISTED", "INTERVIEW", "SELECTED"] } },
+                include: applicationIncludes(),
+                order: [["updatedAt", "DESC"]],
+            });
+            applications = applications.filter((application) => canRequestChat(application));
+            const entries = await Promise.all(applications.map((application) => buildInboxEntry(application, req.user.id)));
+            return res.json({
+                success: true,
+                available: entries.filter((entry) => !entry.conversation),
+                requests: entries.filter((entry) => entry.conversation && ["PENDING", "DECLINED"].includes(entry.conversation.status)),
+                conversations: entries.filter((entry) => entry.conversation?.status === "ACCEPTED"),
             });
         }
 
         if (req.user.role !== "RECRUITER") {
-            return res.status(403).json({
-                success: false,
-                message: "Only recruiters can create conversations",
-            });
+            return res.status(403).json({ success: false, message: "Only candidates and recruiters can use messaging" });
         }
-
-        const participants = await getApplicationParticipants(applicationId);
-
-        if (!participants) {
-            return res.status(404).json({
-                success: false,
-                message: "Application not found",
-            });
-        }
-
-        if (
-            Number(participants.recruiterUserId) !== Number(req.user.id)
-        ) {
-            return res.status(403).json({
-                success: false,
-                message: "You cannot create a conversation for this application",
-            });
-        }
-
-        const [conversation, created] =
-            await ChatConversation.findOrCreate({
-                where: { applicationId },
-                defaults: {
-                    applicationId,
-                    status: "PENDING",
-                },
-            });
-
-        return res.status(created ? 201 : 200).json({
-            success: true,
-            message: created
-                ? "Chat conversation created successfully"
-                : "Chat conversation already exists",
-            conversation,
+        const recruiter = await RecruiterProfile.findOne({ where: { userId: req.user.id }, attributes: ["id"] });
+        if (!recruiter) return res.json({ success: true, available: [], conversations: [], requests: [] });
+        applications = await Application.findAll({
+            where: { status: { [Op.in]: ["SHORTLISTED", "INTERVIEW", "SELECTED"] } },
+            include: applicationIncludes({ recruiterId: recruiter.id }),
+            order: [["updatedAt", "DESC"]],
         });
-
+        applications = applications.filter((application) => application.chatConversation && canRequestChat(application));
+        const entries = await Promise.all(applications.map((application) => buildInboxEntry(application, req.user.id)));
+        return res.json({
+            success: true,
+            available: [],
+            requests: entries.filter((entry) => entry.conversation.status === "PENDING"),
+            conversations: entries.filter((entry) => entry.conversation.status === "ACCEPTED"),
+        });
     } catch (error) {
         next(error);
     }
 };
 
-// 2. Get conversation by application ID
+// A chat request always starts with the candidate and remains pending until recruiter approval.
+export const createConversation = async (req, res, next) => {
+    try {
+        const { applicationId } = req.body;
+        if (!applicationId) return res.status(400).json({ success: false, message: "Application ID is required" });
+        if (req.user.role !== "CANDIDATE") return res.status(403).json({ success: false, message: "Only candidates can request a chat" });
+
+        const application = await getApplicationContext(applicationId);
+        if (!application) return res.status(404).json({ success: false, message: "Application not found" });
+        if (Number(application.candidate?.user?.id) !== Number(req.user.id)) {
+            return res.status(403).json({ success: false, message: "You cannot request a chat for this application" });
+        }
+        if (!canRequestChat(application)) {
+            return res.status(403).json({ success: false, message: "Chat requests are available only for shortlisted candidates or eligible completed interviews" });
+        }
+        if (application.chatConversation) {
+            const status = application.chatConversation.status;
+            if (status === "DECLINED") return res.status(409).json({ success: false, message: "This chat request was declined" });
+            return res.status(200).json({ success: true, conversation: application.chatConversation });
+        }
+
+        const conversation = await ChatConversation.create({ applicationId, status: "PENDING" });
+        const participants = getApplicationParticipants(application);
+
+        
+        getIOIfInitialized()?.to(`user_${participants.recruiterUserId}`).emit("chat:request", {
+            conversationId: conversation.id,
+            applicationId: application.id,
+            candidateId: req.user.id,
+        });
+        return res.status(201).json({ success: true, conversation });
+    } catch (error) {
+        if (error.name === "SequelizeUniqueConstraintError") {
+            return res.status(409).json({ success: false, message: "A chat request already exists for this application" });
+        }
+        next(error);
+    }
+};
+
 export const getConversationByApplication = async (req, res, next) => {
     try {
-        const { applicationId } = req.params;
-
-        const participants = await getApplicationParticipants(applicationId);
-
-        if (!participants) {
-            return res.status(404).json({
-                success: false,
-                message: "Application not found",
-            });
+        const application = await getApplicationContext(req.params.applicationId);
+        if (!application) return res.status(404).json({ success: false, message: "Application not found" });
+        if (!isConversationParticipant(req.user.id, getApplicationParticipants(application))) {
+            return res.status(403).json({ success: false, message: "You are not allowed to access this conversation" });
         }
-
-        if (
-            !isConversationParticipant(
-                null,
-                req.user.id,
-                participants
-            )
-        ) {
-            return res.status(403).json({
-                success: false,
-                message: "You are not allowed to access this conversation",
-            });
-        }
-
-        const conversation = await ChatConversation.findOne({
-            where: { applicationId },
-            include: [
-                {
-                    model: ChatMessage,
-                    as: "messages",
-                    include: [
-                        {
-                            model: User,
-                            as: "sender",
-                            attributes: ["id", "name"],
-                        },
-                    ],
-                },
-            ],
-            order: [
-                [{ model: ChatMessage, as: "messages" }, "createdAt", "ASC"],
-            ],
-        });
-
-        if (!conversation) {
-            return res.status(404).json({
-                success: false,
-                message: "Chat conversation not found",
-            });
-        }
-
-        return res.status(200).json({
-            success: true,
-            conversation,
-        });
-
-    } catch (error) {
-        next(error);
-    }
+        if (!application.chatConversation) return res.status(404).json({ success: false, message: "Chat conversation not found" });
+        return res.json({ success: true, conversation: application.chatConversation });
+    } catch (error) { next(error); }
 };
 
-// 3. Approve, decline, or close a conversation
 export const updateConversationStatus = async (req, res, next) => {
     try {
-        const { conversationId } = req.params;
         const { status } = req.body;
-
-        const allowedStatuses = ["ACCEPTED", "DECLINED", "CLOSED"];
-
-        if (!allowedStatuses.includes(status)) {
-            return res.status(400).json({
-                success: false,
-                message: "Invalid conversation status",
-            });
+        if (!["ACCEPTED", "DECLINED"].includes(status)) return res.status(400).json({ success: false, message: "Invalid conversation status" });
+        const context = await findAuthorizedConversation(req.params.conversationId, req.user.id);
+        if (!context) return res.status(403).json({ success: false, message: "You are not allowed to update this conversation" });
+        if (Number(req.user.id) !== Number(context.participants.recruiterUserId)) {
+            return res.status(403).json({ success: false, message: "Only the recruiter can approve or decline chat requests" });
         }
+        if (context.conversation.status !== "PENDING") return res.status(409).json({ success: false, message: "This request has already been reviewed" });
+        if (!canRequestChat(context.application)) return res.status(403).json({ success: false, message: "This application is no longer eligible for chat" });
+        context.conversation.status = status;
+        if (status === "ACCEPTED") context.conversation.approvedAt = new Date();
+        await context.conversation.save();
+        const candidateUserId = context.participants.candidateUserId;
 
-        const conversation = await ChatConversation.findByPk(conversationId);
 
-        if (!conversation) {
-            return res.status(404).json({
-                success: false,
-                message: "Conversation not found",
-            });
-        }
-
-        const participants = await getApplicationParticipants(
-            conversation.applicationId
-        );
-
-        if (
-            !participants ||
-            !isConversationParticipant(
-                conversation,
-                req.user.id,
-                participants
-            )
-        ) {
-            return res.status(403).json({
-                success: false,
-                message: "You are not allowed to update this conversation",
-            });
-        }
-
-        const isRecruiter =
-            Number(req.user.id) === Number(participants.recruiterUserId);
-
-        // Only recruiter can approve or decline
-        if (
-            ["ACCEPTED", "DECLINED"].includes(status) &&
-            !isRecruiter
-        ) {
-            return res.status(403).json({
-                success: false,
-                message: "Only the recruiter can approve or decline the conversation",
-            });
-        }
-
-        if (conversation.status !== "PENDING" && status !== "CLOSED") {
-            return res.status(400).json({
-                success: false,
-                message: "This conversation can no longer be approved or declined",
-            });
-        }
-
-        if (conversation.status === "CLOSED") {
-            return res.status(400).json({
-                success: false,
-                message: "This conversation is already closed",
-            });
-        }
-
-        conversation.status = status;
-
-        if (status === "ACCEPTED") {
-            conversation.approvedAt = new Date();
-        }
-
-        await conversation.save();
-
-        return res.status(200).json({
-            success: true,
-            message: `Conversation ${status.toLowerCase()} successfully`,
-            conversation,
+        getIOIfInitialized()?.to(`user_${candidateUserId}`).emit("chat:status", {
+            conversationId: context.conversation.id,
+            applicationId: context.application.id,
+            status: context.conversation.status,
+            approvedAt: context.conversation.approvedAt,
         });
-
-    } catch (error) {
-        next(error);
-    }
+        return res.json({ success: true, conversation: context.conversation });
+    } catch (error) { next(error); }
 };
 
-// 4. Get messages of a conversation
 export const getConversationMessages = async (req, res, next) => {
     try {
-        const { conversationId } = req.params;
-
-        const conversation = await ChatConversation.findByPk(conversationId);
-
-        if (!conversation) {
-            return res.status(404).json({
-                success: false,
-                message: "Conversation not found",
-            });
-        }
-
-        const participants = await getApplicationParticipants(
-            conversation.applicationId
-        );
-
-        if (
-            !participants ||
-            !isConversationParticipant(
-                conversation,
-                req.user.id,
-                participants
-            )
-        ) {
-            return res.status(403).json({
-                success: false,
-                message: "You are not allowed to access these messages",
-            });
-        }
-
+        const context = await findAuthorizedConversation(req.params.conversationId, req.user.id);
+        if (!context) return res.status(403).json({ success: false, message: "You are not allowed to access these messages" });
         const messages = await ChatMessage.findAll({
-            where: { conversationId },
-            include: [
-                {
-                    model: User,
-                    as: "sender",
-                    attributes: ["id", "name"],
-                },
-            ],
+            where: { conversationId: context.conversation.id },
+            attributes: { exclude: ["attachmentPath"] },
+            include: [{ model: User, as: "sender", attributes: ["id", "name"] }],
             order: [["createdAt", "ASC"]],
         });
-
-        return res.status(200).json({
-            success: true,
-            messages,
-        });
-
-    } catch (error) {
-        next(error);
-    }
+        return res.json({ success: true, messages, conversation: context.conversation });
+    } catch (error) { next(error); }
 };
-
 
 export const sendMessage = async (req, res, next) => {
     try {
-        const { conversationId } = req.params;
-        const { message } = req.body;
+        const message = typeof req.body.message === "string" ? req.body.message.trim() : "";
+        if (!message && !req.file) return res.status(400).json({ success: false, message: "Write a message or attach a file" });
+        if (message.length > 5000) return res.status(400).json({ success: false, message: "Messages must be 5,000 characters or fewer" });
+        const context = await findAuthorizedConversation(req.params.conversationId, req.user.id);
+        if (!context) return res.status(403).json({ success: false, message: "You are not allowed to send messages in this conversation" });
+        if (context.conversation.status !== "ACCEPTED") return res.status(403).json({ success: false, message: "Messaging is available only after recruiter approval" });
+        if (["REJECTED", "WITHDRAWN"].includes(context.application.status)) return res.status(403).json({ success: false, message: "Messaging is unavailable for this application" });
 
-        // Validate message
-        if (!message || !message.trim()) {
-            return res.status(400).json({
-                success: false,
-                message: "Message cannot be empty",
-            });
+        let storedAttachmentName = null;
+        if (req.file) {
+            const extension = path.extname(req.file.originalname).toLowerCase();
+            const safeExtension = /^\.[a-z0-9]{1,12}$/.test(extension) ? extension : "";
+            storedAttachmentName = `${randomUUID()}${safeExtension}`;
+            await mkdir(chatUploadDirectory, { recursive: true });
+            await writeFile(resolveChatAttachmentPath(storedAttachmentName), req.file.buffer, { flag: "wx" });
         }
 
-        // Find conversation
-        const conversation = await ChatConversation.findByPk(
-            conversationId
-        );
-
-        if (!conversation) {
-            return res.status(404).json({
-                success: false,
-                message: "Conversation not found",
+        let created;
+        try {
+            created = await ChatMessage.create({
+                conversationId: context.conversation.id,
+                senderId: req.user.id,
+                message: message || null,
+                attachmentPath: storedAttachmentName,
+                attachmentName: req.file?.originalname?.replace(/[\r\n]/g, " ").slice(0, 255) || null,
+                attachmentMimeType: req.file?.mimetype?.slice(0, 150) || null,
+                attachmentSize: req.file?.size || null,
             });
+        } catch (error) {
+            if (storedAttachmentName) await unlink(resolveChatAttachmentPath(storedAttachmentName)).catch(() => {});
+            throw error;
         }
+        const chatMessage = await ChatMessage.findByPk(created.id, { attributes: { exclude: ["attachmentPath"] }, include: [{ model: User, as: "sender", attributes: ["id", "name"] }] });
+        const receiverUserId = Number(req.user.id) === Number(context.participants.candidateUserId)
+            ? context.participants.recruiterUserId : context.participants.candidateUserId;
+        getIOIfInitialized()?.to(`user_${receiverUserId}`).emit("chat:new_message", chatMessage);
+        return res.status(201).json({ success: true, chatMessage });
+    } catch (error) { next(error); }
+};
 
-        // Check conversation participants
-        const participants = await getApplicationParticipants(
-            conversation.applicationId
-        );
-
-        if (
-            !participants ||
-            !isConversationParticipant(
-                conversation,
-                req.user.id,
-                participants
-            )
-        ) {
-            return res.status(403).json({
-                success: false,
-                message: "You are not allowed to send messages in this conversation",
-            });
+export const downloadChatAttachment = async (req, res, next) => {
+    try {
+        const message = await ChatMessage.findByPk(req.params.messageId);
+        if (!message || !message.attachmentPath) {
+            return res.status(404).json({ success: false, message: "Attachment not found" });
         }
-
-        // Messages are allowed only after recruiter approval
-        if (conversation.status !== "ACCEPTED") {
-            return res.status(403).json({
-                success: false,
-                message: "Messaging is available only after the recruiter accepts the conversation",
-            });
-        }
-
-        // Save message in MySQL
-        const newMessage = await ChatMessage.create({
-            conversationId: conversation.id,
-            senderId: req.user.id,
-            message: message.trim(),
+        const context = await findAuthorizedConversation(message.conversationId, req.user.id);
+        if (!context) return res.status(403).json({ success: false, message: "You are not allowed to access this attachment" });
+        const attachmentPath = resolveChatAttachmentPath(message.attachmentPath);
+        if (!attachmentPath) return res.status(404).json({ success: false, message: "Attachment not found" });
+        res.setHeader("Content-Type", "application/octet-stream");
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        const downloadName = path.basename((message.attachmentName || "chat-attachment").replace(/\\/g, "/")).replace(/[\r\n"]/g, "_");
+        res.download(attachmentPath, downloadName, (error) => {
+            if (error && !res.headersSent) next(error);
         });
+    } catch (error) { next(error); }
+};
 
-        // Fetch sender information
-        const savedMessage = await ChatMessage.findByPk(
-            newMessage.id,
-            {
-                include: [
-                    {
-                        model: User,
-                        as: "sender",
-                        attributes: ["id", "name"],
-                    },
-                ],
-            }
+export const markConversationRead = async (req, res, next) => {
+    try {
+        const context = await findAuthorizedConversation(req.params.conversationId, req.user.id);
+        if (!context) return res.status(403).json({ success: false, message: "You are not allowed to access these messages" });
+        if (context.conversation.status !== "ACCEPTED") return res.status(403).json({ success: false, message: "This conversation is not active" });
+        const readAt = new Date();
+        const [updatedCount] = await ChatMessage.update(
+            { isRead: true, readAt },
+            { where: { conversationId: context.conversation.id, senderId: { [Op.ne]: req.user.id }, isRead: false } },
         );
-        
-        // Identify the receiver of this message
-        const receiverUserId =
-            Number(req.user.id) === Number(participants.candidateUserId)
-                ? participants.recruiterUserId
-                : participants.candidateUserId;
-
-        // Get Socket.IO instance
-        const io = getIO();
-
-        // Send the message instantly to the receiver
-        io.to(`user_${receiverUserId}`).emit(
-            "chat:new_message",
-            savedMessage
-        );
-
-        return res.status(201).json({
-            success: true,
-            message: "Message sent successfully",
-            chatMessage: savedMessage,
-        });
-
-    } catch (error) {
-        next(error);
-    }
+        if (updatedCount) {
+            const io = getIOIfInitialized();
+            const receipt = {
+                conversationId: context.conversation.id,
+                readerId: req.user.id,
+                readAt,
+            };
+            io?.to(`conversation_${context.conversation.id}`).emit("chat:read_receipt", receipt);
+            const senderUserId = Number(req.user.id) === Number(context.participants.candidateUserId)
+                ? context.participants.recruiterUserId : context.participants.candidateUserId;
+            io?.to(`user_${senderUserId}`).emit("chat:read_receipt", receipt);
+        }
+        return res.json({ success: true, readAt, updatedCount });
+    } catch (error) { next(error); }
 };

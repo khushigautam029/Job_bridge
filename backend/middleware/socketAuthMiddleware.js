@@ -1,7 +1,5 @@
-
 import jwt from "jsonwebtoken";
 import User from "../models/User.js";
-
 const socketAuthMiddleware = async (socket, next) => {
     try {
         // Get JWT token from frontend socket connection
@@ -36,6 +34,8 @@ const socketAuthMiddleware = async (socket, next) => {
             id: user.id,
             role: user.role,
         };
+        socket.data.userId = user.id;
+        socket.data.role = user.role;
 
         next();
 

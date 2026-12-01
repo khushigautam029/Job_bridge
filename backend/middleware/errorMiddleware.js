@@ -12,6 +12,13 @@ const errorMiddleware = (err, req, res, next) => {
     // Multer upload errors
     if (err instanceof multer.MulterError) {
         if (err.code === "LIMIT_FILE_SIZE") {
+            if (req.baseUrl?.startsWith("/api/chat")) {
+                return sendError(
+                    res,
+                    STATUS_CODES.BAD_REQUEST,
+                    "Chat attachments must not exceed 10 MB."
+                );
+            }
             return sendError(
                 res,
                 STATUS_CODES.BAD_REQUEST,

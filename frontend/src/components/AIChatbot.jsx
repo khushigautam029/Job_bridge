@@ -1,11 +1,10 @@
 
 import {
     Bot,
-    MessageCircle,
     Minimize2,
     Send,
     Sparkles,
-    X,
+    X
 } from "lucide-react";
 
 import { useEffect, useRef, useState } from "react";
@@ -200,7 +199,7 @@ const AIChatbot = ({ role = "CANDIDATE" }) => {
                     title="Chat with JobBridge AI"
                     className="fixed bottom-6 right-6 z-[100] flex h-14 w-14 items-center justify-center rounded-full bg-indigo-600 text-white shadow-xl shadow-indigo-600/30 transition-all duration-300 hover:scale-110 hover:bg-indigo-700 active:scale-95"
                 >
-                    <MessageCircle size={25} />
+                    <Bot size={26} />
 
                     <span className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full border-2 border-white bg-emerald-500">
                         <span className="h-1.5 w-1.5 rounded-full bg-white" />

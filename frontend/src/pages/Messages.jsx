@@ -1,97 +1,309 @@
-import {
-    ArrowLeft, Check, CheckCheck, CheckCircle2, ChevronDown,
-    Circle, Clock3, MessageCircle, MoreHorizontal, Paperclip, Search, Send,
-    ShieldCheck, Sparkles, Video, X,
+﻿import {
+    ArrowLeft, Check, CheckCheck, ChevronDown, Circle,
+    Download, FileText, MessageCircle, MoreHorizontal, Paperclip, Search, Send,
+    ShieldCheck, Sparkles, Video, X
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import toast from "react-hot-toast";
+import { io } from "socket.io-client";
+import getAssetUrl from "../services/assetUrl";
+import {
+    downloadChatAttachment, getChatInbox, getChatMessages, markChatRead, requestChat,
+    sendChatMessage, updateChatRequest,
+} from "../services/chatService";
 
-const initialThreads = [
-    { id: "t1", name: "Maya Patel", company: "Northstar Labs", role: "Product Designer", initials: "MP", color: "bg-violet-100 text-violet-700", online: true, unread: 2, status: "Accepted", last: "I’ve shared the updated portfolio. Looking forward to your thoughts!", time: "10:42 AM", messages: [
-        { from: "them", text: "Hi Alex, thanks for applying to our Product Designer role. Your portfolio really stood out to our team.", time: "10:18 AM" },
-        { from: "me", text: "Thank you, Maya! I’m excited to learn more about the team and the role.", time: "10:24 AM", read: true },
-        { from: "them", text: "We’d love to chat about your approach to building accessible design systems. Do you have time this week?", time: "10:31 AM" },
-        { from: "me", text: "Absolutely. I’ve shared the updated portfolio. Looking forward to your thoughts!", time: "10:42 AM", read: false },
-    ] },
-    { id: "t2", name: "Jordan Lee", company: "Cedar & Co.", role: "Senior UX Designer", initials: "JL", color: "bg-amber-100 text-amber-700", online: false, unread: 0, status: "Accepted", last: "Thursday at 2 works perfectly. Talk soon!", time: "Yesterday", messages: [
-        { from: "them", text: "Hi Alex! We’d like to set up a quick conversation about the Senior UX Designer opening.", time: "Yesterday" },
-        { from: "me", text: "That sounds great. What does your availability look like?", time: "Yesterday", read: true },
-        { from: "them", text: "Thursday at 2 works perfectly. Talk soon!", time: "Yesterday" },
-    ] },
-];
+const statusLabel = { PENDING: "Pending", ACCEPTED: "Accepted", DECLINED: "Declined" };
+const statusTone = { ACCEPTED: "bg-emerald-50 text-emerald-700", PENDING: "bg-amber-50 text-amber-700", DECLINED: "bg-slate-100 text-slate-500", SHORTLISTED: "bg-indigo-50 text-indigo-700", INTERVIEW: "bg-sky-50 text-sky-700", SELECTED: "bg-emerald-50 text-emerald-700" };
+const colors = ["bg-violet-100 text-violet-700", "bg-sky-100 text-sky-700", "bg-rose-100 text-rose-700", "bg-amber-100 text-amber-700", "bg-emerald-100 text-emerald-700", "bg-fuchsia-100 text-fuchsia-700"];
+const initials = (name = "") => name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toUpperCase() || "JB";
+const timeLabel = (date) => {
+    if (!date) return "";
+    const value = new Date(date);
+    const today = new Date();
+    const time = value.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    if (value.toDateString() === today.toDateString()) return time;
+    if (Date.now() - value.getTime() < 6 * 24 * 60 * 60 * 1000) return `${value.toLocaleDateString([], { weekday: "short" })}, ${time}`;
+    return `${value.toLocaleDateString([], { month: "short", day: "numeric" })}, ${time}`;
+};
+const formatBytes = (bytes = 0) => bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+const normalizeEntry = (entry, index) => {
+    const company = entry.job?.company?.name || "Company";
+    return {
+        id: String(entry.conversation?.id || `application-${entry.application?.id}`),
+        conversationId: entry.conversation?.id || null,
+        applicationId: entry.application?.id,
+        personId: entry.person?.id ?? null,
+        name: entry.person?.name || "JobBridge member",
+        company,
+        role: entry.job?.title || "Open role",
+        initials: initials(entry.person?.name),
+        color: colors[index % colors.length],
+        image: entry.person?.profileImage || entry.job?.company?.logo,
+        status: entry.conversation?.status || "AVAILABLE",
+        applicationStatus: entry.application?.status,
+        interviewCompleted: entry.application?.interviewCompleted,
+        online: false,
+        unread: entry.conversation?.unreadCount || 0,
+        last: entry.conversation?.lastMessage?.message || (entry.conversation?.lastMessage?.attachmentName ? `📎 ${entry.conversation.lastMessage.attachmentName}` : "Chat request approved. Say hello!"),
+        time: timeLabel(entry.conversation?.lastMessage?.createdAt || entry.conversation?.createdAt || entry.application?.appliedAt),
+        messages: [],
+    };
+};
 
-const initialCandidates = [
-    { id: "c1", name: "Alex Morgan", company: "Brightside Studio", role: "Frontend Engineer", initials: "AM", color: "bg-sky-100 text-sky-700", online: true, unread: 1, status: "Accepted", last: "I can walk you through the project in more detail.", time: "9:18 AM", messages: [{ from: "them", text: "Thanks for connecting, Sam. Your experience with React and design systems looks like a strong fit.", time: "9:05 AM" }, { from: "me", text: "I can walk you through the project in more detail.", time: "9:18 AM", read: false }] },
-];
-
-const available = [
-    { id: "a1", name: "Priya Shah", company: "Fable Health", role: "Product Designer", initials: "PS", color: "bg-rose-100 text-rose-700", status: "Shortlisted", detail: "Your application has been shortlisted" },
-    { id: "a2", name: "Daniel Kim", company: "Orbit Analytics", role: "UX Researcher", initials: "DK", color: "bg-cyan-100 text-cyan-700", status: "Interview", detail: "Interview completed · Application active" },
-    { id: "a3", name: "Sofia Reyes", company: "Juniper Works", role: "Product Designer", initials: "SR", color: "bg-emerald-100 text-emerald-700", status: "Interview", detail: "Interview scheduled for Dec 4" },
-];
-
-const statusTone = { Accepted: "bg-emerald-50 text-emerald-700", Pending: "bg-amber-50 text-amber-700", Declined: "bg-slate-100 text-slate-500", Shortlisted: "bg-indigo-50 text-indigo-700", Interview: "bg-sky-50 text-sky-700" };
-
-function Avatar({ item, size = "h-11 w-11" }) {
-    return <div className={`relative flex ${size} shrink-0 items-center justify-center rounded-full text-sm font-semibold ${item.color}`}>{item.initials}{item.online && <span className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-white bg-emerald-500" />}</div>;
+function Avatar({ item, size = "h-11 w-11", online = item.online }) {
+    return <div className={`relative flex ${size} shrink-0 items-center justify-center overflow-hidden rounded-full text-sm font-semibold ${item.color}`}>{item.image ? <img src={getAssetUrl(item.image)} alt="" className="h-full w-full object-cover" /> : item.initials}{online && <span className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-white bg-emerald-500" />}</div>;
 }
 
 export default function Messages({ recruiter = false }) {
     const [tab, setTab] = useState(recruiter ? "conversations" : "available");
-    const [threads, setThreads] = useState(recruiter ? initialCandidates : initialThreads);
-    const [requests, setRequests] = useState(recruiter ? [
-        { id: "r1", name: "Taylor Brooks", company: "Brightside Studio", role: "Frontend Engineer", initials: "TB", color: "bg-fuchsia-100 text-fuchsia-700", status: "Pending", applicationStatus: "Shortlisted", detail: "Shortlisted · Applied Nov 26" },
-        { id: "r2", name: "Jamie Chen", company: "Brightside Studio", role: "Frontend Engineer", initials: "JC", color: "bg-orange-100 text-orange-700", status: "Pending", applicationStatus: "Interview", detail: "Interview completed · Applied Nov 22" },
-    ] : available.map((item, index) => ({ ...item, status: ["Available", "Pending", "Declined"][index] })));
+    const [inbox, setInbox] = useState({ available: [], conversations: [], requests: [] });
     const [activeId, setActiveId] = useState(null);
+    const [messages, setMessages] = useState([]);
     const [search, setSearch] = useState("");
     const [draft, setDraft] = useState("");
     const [filter, setFilter] = useState("All");
-    const [toast, setToast] = useState("");
-    const activeThread = threads.find((thread) => thread.id === activeId);
-    const visibleThreads = useMemo(() => threads.filter((thread) => (filter === "All" || (filter === "Unread" && thread.unread > 0)) && `${thread.name} ${thread.company} ${thread.role}`.toLowerCase().includes(search.toLowerCase())), [threads, filter, search]);
-    const visibleRequests = requests.filter((item) => (recruiter ? item.status === "Pending" : item.status !== "Accepted") && `${item.name} ${item.company} ${item.role}`.toLowerCase().includes(search.toLowerCase()));
-    const notify = (text) => { setToast(text); window.setTimeout(() => setToast(""), 2400); };
+    const [loading, setLoading] = useState(true);
+    const [messagesLoading, setMessagesLoading] = useState(false);
+    const [sending, setSending] = useState(false);
+    const [selectedAttachment, setSelectedAttachment] = useState(null);
+    const [error, setError] = useState("");
+    const [onlineIds, setOnlineIds] = useState([]);
+    const [typingUser, setTypingUser] = useState(null);
+    const socketRef = useRef(null);
+    const activeIdRef = useRef(null);
+    const typingTimeoutRef = useRef(null);
+    const messagesEndRef = useRef(null);
+    const attachmentInputRef = useRef(null);
 
-    const send = (event) => {
-        event.preventDefault();
-        if (!draft.trim() || !activeThread) return;
-        const message = { from: "me", text: draft.trim(), time: new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }), read: false };
-        setThreads((current) => current.map((thread) => thread.id === activeId ? { ...thread, last: message.text, time: "Now", messages: [...thread.messages, message] } : thread));
-        setDraft("");
-    };
-
-    const updateRequest = (id, status) => {
-        const request = requests.find((item) => item.id === id);
-        setRequests((current) => current.map((item) => item.id === id ? { ...item, status } : item));
-        if (status === "Accepted" && request) {
-            setThreads((current) => [...current, { ...request, unread: 0, online: false, time: "New chat", last: "You’re connected. Say hello!", messages: [] }]);
-            setTab("conversations");
+    const refreshInbox = useCallback(async (showLoading = false) => {
+        if (showLoading) setLoading(true);
+        try {
+            const result = await getChatInbox();
+            setInbox({
+                available: (result.available || []).map(normalizeEntry),
+                conversations: (result.conversations || []).map(normalizeEntry),
+                requests: (result.requests || []).map(normalizeEntry),
+            });
+            setError("");
+        } catch (requestError) {
+            setError(requestError.response?.data?.message || "Unable to load your messages. Please try again.");
+        } finally {
+            setLoading(false);
         }
-        notify(status === "Accepted" ? "Request accepted" : status === "Declined" ? "Request declined" : "Chat request sent");
+    }, []);
+
+    useEffect(() => {
+        refreshInbox(true);
+        const interval = window.setInterval(() => refreshInbox(), 30000);
+        const onFocus = () => refreshInbox();
+        window.addEventListener("focus", onFocus);
+        return () => {
+            window.clearInterval(interval);
+            window.removeEventListener("focus", onFocus);
+        };
+    }, [refreshInbox]);
+
+    useEffect(() => {
+        const token = localStorage.getItem("token") || sessionStorage.getItem("token");
+        if (!token) return undefined;
+        const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
+        const socketUrl = import.meta.env.VITE_SOCKET_URL || apiUrl.replace(/\/api\/?$/, "");
+        const socket = io(socketUrl, { auth: { token }, transports: ["websocket", "polling"] });
+        socketRef.current = socket;
+
+        socket.on("connect", () => {
+            refreshInbox();
+            if (activeIdRef.current) socket.emit("chat:join", { conversationId: Number(activeIdRef.current) });
+        });
+
+        socket.on("chat:new_message", (incoming) => {
+            if (String(incoming.conversationId) === activeIdRef.current) {
+                setMessages((current) => current.some((message) => message.id === incoming.id) ? current : [...current, incoming]);
+                markChatRead(incoming.conversationId).catch(() => {});
+            }
+            refreshInbox();
+        });
+        socket.on("chat:request", () => refreshInbox());
+        socket.on("chat:status", () => refreshInbox());
+        socket.on("chat:typing", ({ conversationId, userId, isTyping }) => {
+            if (String(conversationId) !== activeIdRef.current) return;
+            setTypingUser(isTyping ? userId : null);
+            if (isTyping) {
+                window.clearTimeout(typingTimeoutRef.current);
+                typingTimeoutRef.current = window.setTimeout(() => setTypingUser(null), 2400);
+            }
+        });
+        socket.on("chat:presence_snapshot", ({ conversationId, onlineUserIds: ids = [] }) => {
+            if (String(conversationId) === activeIdRef.current) setOnlineIds(ids.map(Number));
+        });
+        socket.on("chat:presence", ({ conversationId, userId, online }) => {
+            if (String(conversationId) !== activeIdRef.current) return;
+            setOnlineIds((current) => online ? [...new Set([...current, Number(userId)])] : current.filter((id) => id !== Number(userId)));
+        });
+        socket.on("chat:read_receipt", ({ conversationId, readerId }) => {
+            if (String(conversationId) !== activeIdRef.current) return;
+            setMessages((current) => current.map((message) => Number(message.senderId) !== Number(readerId) ? { ...message, isRead: true } : message));
+        });
+        socket.on("connect_error", (socketError) => {
+            if (socketError.message?.toLowerCase().includes("token")) setError("Your session has expired. Please sign in again.");
+        });
+        return () => {
+            window.clearTimeout(typingTimeoutRef.current);
+            socket.disconnect();
+            socketRef.current = null;
+        };
+    }, [refreshInbox]);
+
+    const conversationRows = useMemo(() => inbox.conversations.map((row) => ({ ...row, online: row.personId != null && onlineIds.includes(Number(row.personId)) })), [inbox.conversations, onlineIds]);
+    const availableRows = useMemo(() => inbox.available.map((row) => ({ ...row, online: row.personId != null && onlineIds.includes(Number(row.personId)) })), [inbox.available, onlineIds]);
+    const requestRows = useMemo(() => inbox.requests.map((row) => ({ ...row, online: row.personId != null && onlineIds.includes(Number(row.personId)) })), [inbox.requests, onlineIds]);
+    const activeThread = conversationRows.find((thread) => thread.id === activeId) || null;
+    const rows = tab === "conversations" ? conversationRows : recruiter ? requestRows : [...availableRows, ...requestRows];
+    const visibleRows = rows.filter((thread) => (tab !== "conversations" || filter === "All" || thread.unread > 0) && `${thread.name} ${thread.company} ${thread.role}`.toLowerCase().includes(search.toLowerCase()));
+
+    useEffect(() => {
+        activeIdRef.current = activeId;
+        const socket = socketRef.current;
+        if (!activeId || !activeThread?.conversationId) {
+            setMessages([]);
+            setOnlineIds([]);
+            setTypingUser(null);
+            return undefined;
+        }
+        let mounted = true;
+        const conversationId = activeThread.conversationId;
+        setMessagesLoading(true);
+        setTypingUser(null);
+        const presenceTimer = window.setInterval(() => {
+            if (socket?.connected) socket.emit("chat:presence_check", { conversationId });
+        }, 12000);
+        getChatMessages(conversationId).then(async (result) => {
+            if (!mounted) return;
+            setMessages(result.messages || []);
+            if (socket?.connected) socket.emit("chat:join", { conversationId }, (response) => {
+                if (response && !response.success) toast.error(response.message || "Unable to join this conversation");
+            });
+            try { await markChatRead(conversationId); } catch { /* Inbox unread state will refresh on next load. */ }
+            refreshInbox();
+        }).catch((requestError) => {
+            if (mounted) toast.error(requestError.response?.data?.message || "Unable to load this conversation");
+        }).finally(() => { if (mounted) setMessagesLoading(false); });
+        return () => {
+            mounted = false;
+            window.clearInterval(presenceTimer);
+            if (socket?.connected) socket.emit("chat:leave", { conversationId });
+        };
+    }, [activeId, activeThread?.conversationId, refreshInbox]);
+
+    useEffect(() => { messagesEndRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages, typingUser]);
+
+    const chooseConversation = (thread) => {
+        setTab("conversations");
+        setActiveId(thread.id);
+        setInbox((current) => ({ ...current, conversations: current.conversations.map((item) => item.id === thread.id ? { ...item, unread: 0 } : item) }));
     };
 
-    const startRequest = (item) => updateRequest(item.id, "Pending");
+    const handleRequest = async (thread) => {
+        try {
+            await requestChat(thread.applicationId);
+            toast.success("Chat request sent to the recruiter");
+            await refreshInbox();
+        } catch (requestError) {
+            toast.error(requestError.response?.data?.message || "Unable to send chat request");
+        }
+    };
+
+    const reviewRequest = async (thread, status) => {
+        try {
+            await updateChatRequest(thread.conversationId, status);
+            toast.success(status === "ACCEPTED" ? "Chat request accepted" : "Chat request declined");
+            await refreshInbox();
+            if (status === "ACCEPTED") {
+                setTab("conversations");
+                setActiveId(thread.id);
+            }
+        } catch (requestError) {
+            toast.error(requestError.response?.data?.message || "Unable to update chat request");
+        }
+    };
+
+    const send = async (event) => {
+        event.preventDefault();
+        const value = draft.trim();
+        if (!value || !activeThread || sending) return;
+        setSending(true);
+        socketRef.current?.emit("chat:typing", { conversationId: activeThread.conversationId, isTyping: false });
+        try {
+            const result = await sendChatMessage(activeThread.conversationId, value, selectedAttachment);
+            const saved = result.chatMessage;
+            setMessages((current) => current.some((message) => message.id === saved.id) ? current : [...current, saved]);
+            setDraft("");
+            setSelectedAttachment(null);
+            if (attachmentInputRef.current) attachmentInputRef.current.value = "";
+            refreshInbox();
+        } catch (requestError) {
+            toast.error(requestError.response?.data?.message || "Unable to send message");
+        } finally { setSending(false); }
+    };
+
+    const handleAttachmentSelect = (event) => {
+        const file = event.target.files?.[0];
+        if (!file) return;
+        if (file.size > 10 * 1024 * 1024) {
+            toast.error("Attachments must be 10 MB or smaller");
+            event.target.value = "";
+            return;
+        }
+        setSelectedAttachment(file);
+    };
+
+    const handleAttachmentDownload = async (message) => {
+        try {
+            const blob = await downloadChatAttachment(message.id);
+            const objectUrl = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = objectUrl;
+            link.download = message.attachmentName || "chat-attachment";
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            window.setTimeout(() => URL.revokeObjectURL(objectUrl), 30000);
+        } catch (downloadError) {
+            toast.error(downloadError.response?.data?.message || "Unable to download this attachment");
+        }
+    };
+
+    const updateDraft = (value) => {
+        setDraft(value);
+        if (!activeThread) return;
+        socketRef.current?.emit("chat:typing", { conversationId: activeThread.conversationId, isTyping: Boolean(value.trim()) });
+        window.clearTimeout(typingTimeoutRef.current);
+        if (value.trim()) typingTimeoutRef.current = window.setTimeout(() => socketRef.current?.emit("chat:typing", { conversationId: activeThread.conversationId, isTyping: false }), 1400);
+    };
+
+    const unreadTotal = conversationRows.reduce((total, row) => total + row.unread, 0);
 
     return <div className="mx-auto max-w-[1360px] pb-8">
         <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
-            <div><h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">Messages</h1><p className="mt-1 text-sm text-slate-500">{recruiter ? "Connect with candidates and keep every conversation moving." : "Connect with hiring teams and keep your conversations in one place."}</p></div>
+            <div><div className="mb-2 flex items-center gap-2 text-sm font-medium text-indigo-600"><MessageCircle size={16} /> Your inbox</div><h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">Messages</h1><p className="mt-1 text-sm text-slate-500">{recruiter ? "Connect with candidates and keep every conversation moving." : "Connect with hiring teams and keep your conversations in one place."}</p></div>
             <div className="hidden items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-600 sm:flex"><ShieldCheck size={15} className="text-emerald-600" /> Private conversations</div>
         </div>
+        {error && <div role="alert" className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"><span>{error}</span><button onClick={() => refreshInbox(true)} className="font-semibold underline">Retry</button></div>}
         <div className="grid min-h-[650px] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm lg:grid-cols-[350px_minmax(0,1fr)]">
             <aside className={`${activeThread ? "hidden lg:flex" : "flex"} min-h-[650px] flex-col border-r border-slate-100`}>
                 <div className="border-b border-slate-100 px-5 pt-5">
-                    <div className="mb-4 flex items-center justify-between"><h2 className="font-semibold text-slate-900">Inbox</h2><button onClick={() => setSearch("")} title="Clear search" className="rounded-lg p-2 text-slate-400 hover:bg-slate-100"><MoreHorizontal size={19} /></button></div>
+                    <div className="mb-4 flex items-center justify-between"><h2 className="font-semibold text-slate-900">Inbox</h2>{tab === "conversations" && unreadTotal > 0 && <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700">{unreadTotal} unread</span>}</div>
                     <div className="relative mb-4"><Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search people or companies" className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pl-9 pr-3 text-sm outline-none transition focus:border-indigo-300 focus:bg-white focus:ring-2 focus:ring-indigo-100" /></div>
-                    <div className="flex gap-1">{(recruiter ? [["conversations", "Conversations"], ["requests", `Requests${requests.filter((r) => r.status === "Pending").length ? ` · ${requests.filter((r) => r.status === "Pending").length}` : ""}`]] : [["available", "Available to chat"], ["conversations", "My conversations"]]).map(([id, label]) => <button key={id} onClick={() => { setTab(id); setActiveId(null); }} className={`flex-1 border-b-2 px-1 pb-3 text-xs font-semibold transition sm:text-sm ${tab === id ? "border-indigo-600 text-indigo-700" : "border-transparent text-slate-500 hover:text-slate-700"}`}>{label}</button>)}</div>
+                    <div className="flex gap-1">{(recruiter ? [["conversations", "Conversations"], ["requests", `Requests${requestRows.length ? `· ${requestRows.length}` : ""}`]] : [["available", "Available to chat"], ["conversations", "My conversations"]]).map(([id, label]) => <button key={id} onClick={() => { setTab(id); setActiveId(null); }} className={`flex-1 border-b-2 px-1 pb-3 text-xs font-semibold transition sm:text-sm ${tab === id ? "border-indigo-600 text-indigo-700" : "border-transparent text-slate-500 hover:text-slate-700"}`}>{label}</button>)}</div>
                 </div>
-                {tab === "conversations" ? <><div className="flex items-center justify-between px-5 py-3"><span className="text-xs font-medium text-slate-500">{visibleThreads.length} conversations</span><button onClick={() => setFilter(filter === "All" ? "Unread" : "All")} className={`flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium ${filter === "Unread" ? "bg-indigo-50 text-indigo-700" : "text-slate-500 hover:bg-slate-100"}`}>Unread <ChevronDown size={13} /></button></div><div className="flex-1 overflow-y-auto">{visibleThreads.map((thread) => <button key={thread.id} onClick={() => { setActiveId(thread.id); setThreads((current) => current.map((item) => item.id === thread.id ? { ...item, unread: 0 } : item)); }} className={`flex w-full gap-3 border-l-2 px-5 py-4 text-left transition hover:bg-slate-50 ${activeId === thread.id ? "border-indigo-600 bg-indigo-50/50" : "border-transparent"}`}><Avatar item={thread} /><span className="min-w-0 flex-1"><span className="flex items-center justify-between gap-2"><span className="truncate text-sm font-semibold text-slate-800">{thread.name}</span><span className="shrink-0 text-[11px] text-slate-400">{thread.time}</span></span><span className="mt-0.5 block truncate text-xs font-medium text-slate-500">{thread.company} · {thread.role}</span><span className="mt-1.5 flex items-center justify-between gap-2"><span className="truncate text-xs text-slate-500">{thread.last}</span>{thread.unread > 0 && <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-indigo-600 px-1 text-[10px] font-bold text-white">{thread.unread}</span>}</span></span></button>)}{!visibleThreads.length && <EmptyList text="No conversations found" />}</div></> : <div className="flex-1 overflow-y-auto p-4">{recruiter && <div className="mb-3 flex items-center gap-2 rounded-xl bg-indigo-50 p-3 text-xs leading-5 text-indigo-800"><Sparkles size={15} className="shrink-0" /> Review requests from candidates whose applications are active.</div>}{visibleRequests.map((item) => <article key={item.id} className="mb-3 rounded-xl border border-slate-200 p-4"><div className="flex items-start gap-3"><Avatar item={item} size="h-10 w-10"/><div className="min-w-0 flex-1"><div className="flex items-center justify-between gap-2"><h3 className="truncate text-sm font-semibold text-slate-800">{recruiter ? item.name : item.company}</h3>{item.status !== "Available" && <span className={`shrink-0 rounded-full px-2 py-1 text-[10px] font-semibold ${statusTone[item.status]}`}>{item.status}</span>}</div><p className="mt-0.5 truncate text-xs text-slate-500">{recruiter ? `${item.role} · ${item.company}` : `${item.name} · ${item.role}`}</p><span className={`mt-2 inline-flex rounded-full px-2 py-1 text-[10px] font-semibold ${statusTone[item.status] || statusTone.Shortlisted}`}>{recruiter ? item.status : item.status === "Available" ? item.detail.split(" · ")[0] : item.status}</span>{recruiter && item.applicationStatus && <span className="ml-2 inline-flex rounded-full bg-slate-100 px-2 py-1 text-[10px] font-semibold text-slate-600">{item.applicationStatus}</span>}<p className="mt-2 text-xs text-slate-500">{item.detail}</p></div></div>{recruiter ? <div className="mt-3 flex gap-2"><button onClick={() => updateRequest(item.id, "Accepted")} className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-700"><Check size={14}/> Accept</button><button onClick={() => updateRequest(item.id, "Declined")} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"><X size={14}/></button></div> : item.status === "Available" ? <button onClick={() => startRequest(item)} className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 px-3 py-2.5 text-xs font-semibold text-white transition hover:bg-indigo-700"><MessageCircle size={14} /> Request to chat</button> : item.status === "Pending" ? <div className="mt-3 flex items-center gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800"><Clock3 size={14} /> Waiting for recruiter approval</div> : null}</article>)}{!visibleRequests.length && <EmptyList text={recruiter ? "No new requests" : "No eligible companies found"} />}</div>}
+                {tab === "conversations" ? <><div className="flex items-center justify-between px-5 py-3"><span className="text-xs font-medium text-slate-500">{conversationRows.length} conversations</span><button onClick={() => setFilter(filter === "All" ? "Unread" : "All")} className={`flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium ${filter === "Unread" ? "bg-indigo-50 text-indigo-700" : "text-slate-500 hover:bg-slate-100"}`}>{filter === "Unread" ? "Unread" : "All"}<ChevronDown size={13} /></button></div><div className="flex-1 overflow-y-auto">{loading ? <LoadingList /> : visibleRows.map((thread) => <button key={thread.id} onClick={() => chooseConversation(thread)} className={`flex w-full gap-3 border-l-2 px-5 py-4 text-left transition hover:bg-slate-50 ${activeId === thread.id ? "border-indigo-600 bg-indigo-50/50" : "border-transparent"}`}><Avatar item={thread} /><span className="min-w-0 flex-1"><span className="flex items-center justify-between gap-2"><span className="truncate text-sm font-semibold text-slate-800">{thread.name}</span><span className="shrink-0 text-[11px] text-slate-400">{thread.time}</span></span><span className="mt-0.5 block truncate text-xs font-medium text-slate-500">{thread.company} · {thread.role}</span><span className="mt-1.5 flex items-center justify-between gap-2"><span className="truncate text-xs text-slate-500">{thread.last}</span>{thread.unread > 0 && <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-indigo-600 px-1 text-[10px] font-bold text-white">{thread.unread}</span>}</span></span></button>)}{!loading && !visibleRows.length && <EmptyList text="No conversations yet" />}</div></> : <div className="flex-1 overflow-y-auto p-4">{recruiter && <div className="mb-3 flex items-center gap-2 rounded-xl bg-indigo-50 p-3 text-xs leading-5 text-indigo-800"><Sparkles size={15} className="shrink-0" /> Requests are from candidates with active, eligible applications.</div>}{loading ? <LoadingList /> : visibleRows.map((thread) => <article key={thread.id} className="mb-3 rounded-xl border border-slate-200 p-4"><div className="flex items-start gap-3"><Avatar item={thread} size="h-10 w-10"/><div className="min-w-0 flex-1"><div className="flex items-center justify-between gap-2"><h3 className="truncate text-sm font-semibold text-slate-800">{recruiter ? thread.name : thread.company}</h3>{thread.status !== "AVAILABLE" && <span className={`shrink-0 rounded-full px-2 py-1 text-[10px] font-semibold ${statusTone[thread.status]}`}>{statusLabel[thread.status]}</span>}</div><p className="mt-0.5 truncate text-xs text-slate-500">{recruiter ? `${thread.role} Â· ${thread.company}` : `${thread.name} Â· ${thread.role}`}</p><span className={`mt-2 inline-flex rounded-full px-2 py-1 text-[10px] font-semibold ${statusTone[thread.applicationStatus] || "bg-slate-100 text-slate-600"}`}>{thread.applicationStatus?.replaceAll("_", " ")}</span>{thread.interviewCompleted && <span className="ml-2 inline-flex rounded-full bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-700">Interview completed</span>}<p className="mt-2 text-xs text-slate-500">{thread.status === "PENDING" ? recruiter ? "This candidate would like to start a conversation." : "Waiting for recruiter approval." : thread.status === "DECLINED" ? "This chat request was declined." : thread.status === "AVAILABLE" ? "Your application is eligible for a recruiter chat." : "Request to chat"}</p></div></div>{recruiter ? <div className="mt-3 flex gap-2"><button onClick={() => reviewRequest(thread, "ACCEPTED")} className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-700"><Check size={14}/> Accept</button><button onClick={() => reviewRequest(thread, "DECLINED")} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"><X size={14}/> Decline</button></div> : thread.status === "AVAILABLE" ? <button onClick={() => handleRequest(thread)} className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 px-3 py-2.5 text-xs font-semibold text-white transition hover:bg-indigo-700"><MessageCircle size={14}/> Request to chat</button> : null}</article>)}{!loading && !visibleRows.length && <EmptyList text={recruiter ? "No incoming requests" : tab === "available" ? "No eligible companies right now" : "No chat requests yet"} />}</div>}
             </aside>
             <section className={`${activeThread ? "flex" : "hidden lg:flex"} min-h-[650px] flex-col bg-white`}>
-                {activeThread ? <><header className="flex items-center gap-3 border-b border-slate-100 px-4 py-3.5 sm:px-6"><button onClick={() => setActiveId(null)} aria-label="Back to inbox" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 lg:hidden"><ArrowLeft size={18}/></button><Avatar item={activeThread} size="h-10 w-10"/><div className="min-w-0 flex-1"><div className="flex items-center gap-2"><h2 className="truncate text-sm font-semibold text-slate-900">{activeThread.name}</h2><span className={`hidden rounded-full px-2 py-0.5 text-[10px] font-semibold sm:inline-flex ${statusTone.Accepted}`}>{activeThread.status}</span></div><p className="truncate text-xs text-slate-500">{activeThread.company} · {activeThread.role} <span className="mx-1">·</span><span className={activeThread.online ? "text-emerald-600" : "text-slate-400"}>{activeThread.online ? "Online" : "Offline"}</span></p></div><button onClick={() => notify("Video calls are coming soon")} aria-label="Start video call" className="hidden rounded-lg p-2 text-slate-500 hover:bg-slate-100 sm:block"><Video size={18}/></button><button onClick={() => notify("Conversation details are coming soon")} aria-label="More conversation options" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"><MoreHorizontal size={19}/></button></header><div className="flex items-center justify-center gap-2 border-b border-slate-100 bg-slate-50/70 px-4 py-2.5 text-[11px] text-slate-500"><ShieldCheck size={14} className="text-emerald-600"/> This conversation is private and linked to an active application</div><div className="flex-1 space-y-5 overflow-y-auto px-4 py-6 sm:px-8">{activeThread.messages.length ? activeThread.messages.map((message, index) => <div key={`${index}-${message.time}`} className={`flex ${message.from === "me" ? "justify-end" : "justify-start"}`}><div className={`max-w-[85%] sm:max-w-[72%] ${message.from === "me" ? "items-end" : "items-start"} flex flex-col`}><div className={`rounded-2xl px-4 py-3 text-sm leading-6 ${message.from === "me" ? "rounded-br-md bg-indigo-600 text-white" : "rounded-bl-md bg-slate-100 text-slate-700"}`}>{message.text}</div><div className="mt-1.5 flex items-center gap-1.5 px-1 text-[10px] text-slate-400">{message.time}{message.from === "me" && (message.read ? <CheckCheck size={13} className="text-indigo-500"/> : <Check size={13}/>)}</div></div></div>) : <div className="flex h-full min-h-64 flex-col items-center justify-center text-center"><div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600"><MessageCircle size={25}/></div><p className="font-semibold text-slate-800">Your conversation starts here</p><p className="mt-1 text-sm text-slate-500">Say hello and introduce yourself.</p></div>}<div className="flex items-center gap-2 pl-1 text-xs text-slate-400"><span className="flex gap-0.5"><i className="h-1 w-1 animate-bounce rounded-full bg-slate-400"/><i className="h-1 w-1 animate-bounce rounded-full bg-slate-400 [animation-delay:100ms]"/><i className="h-1 w-1 animate-bounce rounded-full bg-slate-400 [animation-delay:200ms]"/></span>{activeThread.online ? `${activeThread.name.split(" ")[0]} is online` : "Messages are delivered when they’re back online"}</div></div><form onSubmit={send} className="border-t border-slate-100 p-4 sm:px-6"><div className="flex items-end gap-2 rounded-2xl border border-slate-200 bg-slate-50 p-2 transition focus-within:border-indigo-300 focus-within:ring-2 focus-within:ring-indigo-100"><button type="button" onClick={() => notify("Attachments are coming soon")} aria-label="Attach a file" className="rounded-xl p-2 text-slate-400 hover:bg-white hover:text-indigo-600"><Paperclip size={18}/></button><textarea rows={1} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); send(event); } }} placeholder="Write a message…" className="max-h-28 min-h-10 flex-1 resize-y bg-transparent px-2 py-2 text-sm text-slate-700 outline-none placeholder:text-slate-400"/><span className="hidden pb-3 text-[10px] text-slate-400 sm:inline">Enter to send</span><button type="submit" disabled={!draft.trim()} aria-label="Send message" className="mb-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:bg-slate-300"><Send size={16}/></button></div><p className="mt-2 px-1 text-[10px] text-slate-400">Keep your conversation professional and focused on the opportunity.</p></form></> : <div className="flex flex-1 flex-col items-center justify-center px-6 text-center"><div className="mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600"><MessageCircle size={29}/></div><h2 className="text-lg font-semibold text-slate-900">Select a conversation</h2><p className="mt-1 max-w-sm text-sm leading-6 text-slate-500">Choose a conversation from your inbox to pick up where you left off.</p><div className="mt-5 flex items-center gap-2 rounded-full bg-slate-50 px-3 py-2 text-xs text-slate-500"><Circle size={8} className="fill-emerald-500 text-emerald-500"/> Online status updates in real time</div></div>}
+                {activeThread ? <><header className="flex items-center gap-3 border-b border-slate-100 px-4 py-3.5 sm:px-6"><button onClick={() => setActiveId(null)} aria-label="Back to inbox" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 lg:hidden"><ArrowLeft size={18}/></button><Avatar item={activeThread} size="h-10 w-10"/><div className="min-w-0 flex-1"><div className="flex items-center gap-2"><h2 className="truncate text-sm font-semibold text-slate-900">{activeThread.name}</h2><span className="hidden rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 sm:inline-flex">Accepted</span></div><p className="truncate text-xs text-slate-500">{activeThread.company} Â· {activeThread.role} <span className="mx-1">Â·</span><span className={activeThread.online ? "text-emerald-600" : "text-slate-400"}>{activeThread.online ? "Online" : "Offline"}</span></p></div><button onClick={() => toast("Video calls are not available yet")} aria-label="Start video call" className="hidden rounded-lg p-2 text-slate-500 hover:bg-slate-100 sm:block"><Video size={18}/></button><button onClick={() => toast("Conversation details are not available yet")} aria-label="More conversation options" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"><MoreHorizontal size={19}/></button></header><div className="flex items-center justify-center gap-2 border-b border-slate-100 bg-slate-50/70 px-4 py-2.5 text-[11px] text-slate-500"><ShieldCheck size={14} className="text-emerald-600"/> Private conversation linked to this application</div><div className="flex-1 space-y-5 overflow-y-auto px-4 py-6 sm:px-8">{messagesLoading ? <LoadingList /> : messages.length ? messages.map((message) => { const mine = activeThread.personId != null && Number(message.senderId) !== Number(activeThread.personId); return <div key={message.id} className={`flex ${mine ? "justify-end" : "justify-start"}`}><div className={`flex max-w-[85%] flex-col sm:max-w-[72%] ${mine ? "items-end" : "items-start"}`}><div className={`rounded-2xl px-4 py-3 text-sm leading-6 ${mine ? "rounded-br-md bg-indigo-600 text-white" : "rounded-bl-md bg-slate-100 text-slate-700"}`}>{message.message && <p className="whitespace-pre-wrap">{message.message}</p>}{message.attachmentName && <button type="button" onClick={() => handleAttachmentDownload(message)} className={`mt-2 flex w-full min-w-0 items-center gap-2 rounded-xl border px-3 py-2 text-left ${mine ? "border-white/20 bg-indigo-500/50 text-white" : "border-slate-200 bg-white text-slate-700"}`}><FileText size={18} className="shrink-0"/><span className="min-w-0 flex-1"><span className="block truncate text-xs font-semibold">{message.attachmentName}</span><span className={`block text-[10px] ${mine ? "text-indigo-100" : "text-slate-400"}`}>{formatBytes(message.attachmentSize)}</span></span><Download size={15} className="shrink-0"/></button>}</div><div className="mt-1.5 flex items-center gap-1.5 px-1 text-[10px] text-slate-400">{timeLabel(message.createdAt)}{mine && (message.isRead ? <CheckCheck size={13} className="text-indigo-500"/> : <Check size={13}/>)}</div></div></div>; }) : <div className="flex h-full min-h-64 flex-col items-center justify-center text-center"><div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600"><MessageCircle size={25}/></div><p className="font-semibold text-slate-800">Your conversation starts here</p><p className="mt-1 text-sm text-slate-500">Say hello and introduce yourself.</p></div>}{typingUser && <div className="flex items-center gap-2 pl-1 text-xs text-slate-400"><span className="flex gap-0.5"><i className="h-1 w-1 animate-bounce rounded-full bg-slate-400"/><i className="h-1 w-1 animate-bounce rounded-full bg-slate-400 [animation-delay:100ms]"/><i className="h-1 w-1 animate-bounce rounded-full bg-slate-400 [animation-delay:200ms]"/></span>{activeThread.name.split(" ")[0]} is typingâ€¦</div>}<div ref={messagesEndRef}/></div><form onSubmit={send} className="border-t border-slate-100 p-4 sm:px-6">{selectedAttachment && <div className="mb-3 flex items-center gap-2 rounded-xl border border-indigo-100 bg-indigo-50 px-3 py-2 text-xs text-indigo-800"><Paperclip size={14}/><span className="min-w-0 flex-1 truncate font-medium">{selectedAttachment.name}</span><span className="text-indigo-500">{formatBytes(selectedAttachment.size)}</span><button type="button" onClick={() => { setSelectedAttachment(null); if (attachmentInputRef.current) attachmentInputRef.current.value = ""; }} aria-label="Remove attachment" className="rounded p-1 hover:bg-indigo-100"><X size={14}/></button></div>}<div className="flex items-end gap-2 rounded-2xl border border-slate-200 bg-slate-50 p-2 transition focus-within:border-indigo-300 focus-within:ring-2 focus-within:ring-indigo-100"><input ref={attachmentInputRef} type="file" className="hidden" onChange={handleAttachmentSelect}/><button type="button" onClick={() => attachmentInputRef.current?.click()} aria-label="Attach a file" title="Attach a file" className="rounded-xl p-2 text-slate-400 hover:bg-white hover:text-indigo-600"><Paperclip size={18}/></button><textarea rows={1} value={draft} onChange={(event) => updateDraft(event.target.value)} onBlur={() => socketRef.current?.emit("chat:typing", { conversationId: activeThread.conversationId, isTyping: false })} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); send(event); } }} placeholder="Write a messageâ€¦" className="max-h-28 min-h-10 flex-1 resize-y bg-transparent px-2 py-2 text-sm text-slate-700 outline-none placeholder:text-slate-400"/><span className="hidden pb-3 text-[10px] text-slate-400 sm:inline">Enter to send</span><button type="submit" disabled={(!draft.trim() && !selectedAttachment) || sending || messagesLoading} aria-label="Send message" className="mb-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:bg-slate-300"><Send size={16}/></button></div><p className="mt-2 px-1 text-[10px] text-slate-400">Keep your conversation professional and focused on the opportunity.</p></form></> : <div className="flex flex-1 flex-col items-center justify-center px-6 text-center"><div className="mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600"><MessageCircle size={29}/></div><h2 className="text-lg font-semibold text-slate-900">Select a conversation</h2><p className="mt-1 max-w-sm text-sm leading-6 text-slate-500">Choose a conversation from your inbox to pick up where you left off.</p><div className="mt-5 flex items-center gap-2 rounded-full bg-slate-50 px-3 py-2 text-xs text-slate-500"><Circle size={8} className="fill-emerald-500 text-emerald-500"/> Online status updates in real time</div></div>}
             </section>
         </div>
-        {toast && <div role="status" className="fixed bottom-5 left-1/2 z-[100] flex -translate-x-1/2 items-center gap-2 rounded-xl bg-slate-900 px-4 py-3 text-sm font-medium text-white shadow-lg"><CheckCircle2 size={17} className="text-emerald-400"/>{toast}</div>}
     </div>;
 }
 
 function EmptyList({ text }) { return <div className="px-5 py-12 text-center"><div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-full bg-slate-100 text-slate-400"><Search size={18}/></div><p className="text-sm text-slate-500">{text}</p></div>; }
+function LoadingList() { return <div className="space-y-3 p-5" aria-label="Loading"><div className="h-12 animate-pulse rounded-xl bg-slate-100"/><div className="h-12 animate-pulse rounded-xl bg-slate-100"/><div className="h-12 animate-pulse rounded-xl bg-slate-100"/></div>; }

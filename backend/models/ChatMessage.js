@@ -25,7 +25,31 @@ const ChatMessage = sequelize.define(
 
         message: {
             type: DataTypes.TEXT,
-            allowNull: false,
+            allowNull: true,
+        },
+
+        attachmentPath: {
+            type: DataTypes.STRING(255),
+            allowNull: true,
+            field: "attachment_path",
+        },
+
+        attachmentName: {
+            type: DataTypes.STRING(255),
+            allowNull: true,
+            field: "attachment_name",
+        },
+
+        attachmentMimeType: {
+            type: DataTypes.STRING(150),
+            allowNull: true,
+            field: "attachment_mime_type",
+        },
+
+        attachmentSize: {
+            type: DataTypes.INTEGER.UNSIGNED,
+            allowNull: true,
+            field: "attachment_size",
         },
 
         isRead: {
