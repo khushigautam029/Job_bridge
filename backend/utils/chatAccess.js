@@ -2,6 +2,7 @@ import {
     Application,
     CandidateProfile,
     ChatConversation,
+    ChatConversationMember,
     Company,
     Interview,
     Job,
@@ -32,6 +33,14 @@ export const getApplicationContext = (applicationId) => Application.findByPk(app
 export const hasCompletedInterview = (application) =>
     (application.interviews || []).some((interview) => interview.status === "COMPLETED");
 
+export const isEligibleForJobGroupChat = (application) => {
+    const interviews = application?.interviews || [];
+    const hasInterview = interviews.some((interview) => ["SCHEDULED", "COMPLETED", "RESCHEDULED"].includes(interview.status));
+    return ["SHORTLISTED", "INTERVIEW"].includes(application?.status)
+        && hasInterview
+        && hasCompletedInterview(application);
+};
+
 export const canRequestChat = (application) => {
     if (!application || ["REJECTED", "WITHDRAWN"].includes(application.status)) return false;
     if (["SHORTLISTED", "INTERVIEW"].includes(application.status)) return true;
@@ -44,12 +53,46 @@ export const getApplicationParticipants = (application) => ({
 });
 
 export const isConversationParticipant = (userId, participants) =>
-    Number(userId) === Number(participants.candidateUserId) ||
-    Number(userId) === Number(participants.recruiterUserId);
+    participants?.userIds
+        ? participants.userIds.some((participantId) => Number(userId) === Number(participantId))
+        : Number(userId) === Number(participants?.candidateUserId) ||
+          Number(userId) === Number(participants?.recruiterUserId);
 
 export const getConversationContext = async (conversationId) => {
     const conversation = await ChatConversation.findByPk(conversationId);
     if (!conversation) return null;
+    if (conversation.type === "JOB_GROUP") {
+        const job = await Job.findByPk(conversation.jobId, {
+            include: [{ model: RecruiterProfile, as: "recruiter", include: [{ model: User, as: "user", attributes: ["id", "name"] }] }],
+        });
+        if (!job) return null;
+        const memberships = await ChatConversationMember.findAll({
+            where: { conversationId: conversation.id },
+            include: [
+                { model: User, as: "user", attributes: ["id", "name"] },
+                { model: Application, as: "application", include: [
+                    { model: CandidateProfile, as: "candidate", attributes: ["id", "userId"] },
+                    { model: Interview, as: "interviews", attributes: ["id", "status", "scheduledAt"] },
+                ] },
+            ],
+        });
+        const validMembers = memberships.filter((member) => {
+            if (member.role === "RECRUITER") return Number(member.userId) === Number(job.recruiter?.userId);
+            return Number(member.application?.jobId) === Number(job.id)
+                && Number(member.application?.candidate?.userId) === Number(member.userId)
+                && isEligibleForJobGroupChat(member.application);
+        });
+        const recruiterUserId = Number(job.recruiter?.userId);
+        const candidateUserIds = validMembers.filter((member) => member.role === "CANDIDATE").map((member) => Number(member.userId));
+        const userIds = [...new Set(validMembers.map((member) => Number(member.userId)))];
+        return {
+            conversation,
+            application: null,
+            job,
+            members: validMembers,
+            participants: { recruiterUserId, candidateUserIds, userIds },
+        };
+    }
     const application = await getApplicationContext(conversation.applicationId);
     if (!application) return null;
     return { conversation, application, participants: getApplicationParticipants(application) };

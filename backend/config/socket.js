@@ -34,12 +34,18 @@ const initializeSocket = (httpServer) => {
         const sendPresenceSnapshot = async (conversationId) => {
             const context = await getConversationContext(conversationId);
             if (!context || context.conversation.status !== "ACCEPTED" || !isConversationParticipant(userId, context.participants)) return;
-            const peerUserId = Number(userId) === Number(context.participants.candidateUserId)
-                ? context.participants.recruiterUserId : context.participants.candidateUserId;
-            const peerSockets = await io.in(`user_${peerUserId}`).fetchSockets();
+            const peerUserIds = context.conversation.type === "JOB_GROUP"
+                ? context.participants.userIds.filter((id) => Number(id) !== Number(userId))
+                : [Number(userId) === Number(context.participants.candidateUserId)
+                    ? context.participants.recruiterUserId : context.participants.candidateUserId];
+            const onlineUserIds = [];
+            for (const peerUserId of peerUserIds) {
+                const peerSockets = await io.in(`user_${peerUserId}`).fetchSockets();
+                if (peerSockets.length) onlineUserIds.push(Number(peerUserId));
+            }
             socket.emit("chat:presence_snapshot", {
                 conversationId: Number(conversationId),
-                onlineUserIds: peerSockets.length ? [Number(peerUserId)] : [],
+                onlineUserIds,
             });
         };
 

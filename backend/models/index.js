@@ -11,6 +11,7 @@ import CandidateProfile from "./CandidateProfile.js";
 import CandidateProject from "./CandidateProject.js";
 import CandidateSkill from "./CandidateSkill.js";
 import ChatConversation from "./ChatConversation.js";
+import ChatConversationMember from "./ChatConversationMember.js";
 import ChatMessage from "./ChatMessage.js";
 import Company from "./Company.js";
 import Interview from "./Interview.js";
@@ -473,6 +474,18 @@ ChatConversation.belongsTo(Application, {
     as: "application",
 });
 
+Job.hasOne(ChatConversation, { foreignKey: "jobId", as: "groupChat", onDelete: "CASCADE" });
+ChatConversation.belongsTo(Job, { foreignKey: "jobId", as: "job" });
+
+ChatConversation.hasMany(ChatConversationMember, {
+    foreignKey: "conversationId", as: "members", onDelete: "CASCADE",
+});
+ChatConversationMember.belongsTo(ChatConversation, { foreignKey: "conversationId", as: "conversation" });
+User.hasMany(ChatConversationMember, { foreignKey: "userId", as: "chatMemberships", onDelete: "CASCADE" });
+ChatConversationMember.belongsTo(User, { foreignKey: "userId", as: "user" });
+Application.hasMany(ChatConversationMember, { foreignKey: "applicationId", as: "groupChatMemberships", onDelete: "SET NULL" });
+ChatConversationMember.belongsTo(Application, { foreignKey: "applicationId", as: "application" });
+
 ChatConversation.hasMany(ChatMessage, {
     foreignKey: "conversationId",
     as: "messages",
@@ -500,7 +513,7 @@ ChatMessage.belongsTo(User, {
 export {
     AiConversation, AiMessage, Application, ApplicationPassPlan, ApplicationStatusHistory, AtsAnalysis, CandidateEducation, CandidateExperience, CandidatePlan, CandidateProfile, CandidateProject,
     CandidateSkill, ChatConversation,
-    ChatMessage, Company, Interview, Job, JobCategory, JobSkill, MockInterview, MockInterviewQuestion, MockInterviewReport, Notification, Payment, RecruiterProfile,
+    ChatConversationMember, ChatMessage, Company, Interview, Job, JobCategory, JobSkill, MockInterview, MockInterviewQuestion, MockInterviewReport, Notification, Payment, RecruiterProfile,
     SavedJob, Skill, User, UserPreference
 };
 

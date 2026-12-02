@@ -13,9 +13,22 @@ const ChatConversation = sequelize.define(
 
         applicationId: {
             type: DataTypes.INTEGER,
-            allowNull: false,
-            unique: true,
+            allowNull: true,
+            unique: "chat_conversations_application_id_unique",
             field: "application_id",
+        },
+
+        jobId: {
+            type: DataTypes.INTEGER,
+            allowNull: true,
+            unique: "chat_conversations_job_id_unique",
+            field: "job_id",
+        },
+
+        type: {
+            type: DataTypes.ENUM("DIRECT", "JOB_GROUP"),
+            allowNull: false,
+            defaultValue: "DIRECT",
         },
 
         status: {

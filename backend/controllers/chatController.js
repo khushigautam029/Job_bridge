@@ -185,6 +185,7 @@ export const updateConversationStatus = async (req, res, next) => {
         if (!["ACCEPTED", "DECLINED"].includes(status)) return res.status(400).json({ success: false, message: "Invalid conversation status" });
         const context = await findAuthorizedConversation(req.params.conversationId, req.user.id);
         if (!context) return res.status(403).json({ success: false, message: "You are not allowed to update this conversation" });
+        if (context.conversation.type === "JOB_GROUP") return res.status(400).json({ success: false, message: "Job group chat status cannot be changed here" });
         if (Number(req.user.id) !== Number(context.participants.recruiterUserId)) {
             return res.status(403).json({ success: false, message: "Only the recruiter can approve or decline chat requests" });
         }
@@ -228,7 +229,7 @@ export const sendMessage = async (req, res, next) => {
         const context = await findAuthorizedConversation(req.params.conversationId, req.user.id);
         if (!context) return res.status(403).json({ success: false, message: "You are not allowed to send messages in this conversation" });
         if (context.conversation.status !== "ACCEPTED") return res.status(403).json({ success: false, message: "Messaging is available only after recruiter approval" });
-        if (["REJECTED", "WITHDRAWN"].includes(context.application.status)) return res.status(403).json({ success: false, message: "Messaging is unavailable for this application" });
+        if (context.application && ["REJECTED", "WITHDRAWN"].includes(context.application.status)) return res.status(403).json({ success: false, message: "Messaging is unavailable for this application" });
 
         let storedAttachmentName = null;
         if (req.file) {
@@ -255,9 +256,16 @@ export const sendMessage = async (req, res, next) => {
             throw error;
         }
         const chatMessage = await ChatMessage.findByPk(created.id, { attributes: { exclude: ["attachmentPath"] }, include: [{ model: User, as: "sender", attributes: ["id", "name"] }] });
-        const receiverUserId = Number(req.user.id) === Number(context.participants.candidateUserId)
-            ? context.participants.recruiterUserId : context.participants.candidateUserId;
-        getIOIfInitialized()?.to(`user_${receiverUserId}`).emit("chat:new_message", chatMessage);
+        const io = getIOIfInitialized();
+        if (context.conversation.type === "JOB_GROUP") {
+            for (const userId of context.participants.userIds) {
+                if (Number(userId) !== Number(req.user.id)) io?.to(`user_${userId}`).emit("chat:new_message", chatMessage);
+            }
+        } else {
+            const receiverUserId = Number(req.user.id) === Number(context.participants.candidateUserId)
+                ? context.participants.recruiterUserId : context.participants.candidateUserId;
+            io?.to(`user_${receiverUserId}`).emit("chat:new_message", chatMessage);
+        }
         return res.status(201).json({ success: true, chatMessage });
     } catch (error) { next(error); }
 };
@@ -298,10 +306,18 @@ export const markConversationRead = async (req, res, next) => {
                 readerId: req.user.id,
                 readAt,
             };
-            io?.to(`conversation_${context.conversation.id}`).emit("chat:read_receipt", receipt);
-            const senderUserId = Number(req.user.id) === Number(context.participants.candidateUserId)
-                ? context.participants.recruiterUserId : context.participants.candidateUserId;
-            io?.to(`user_${senderUserId}`).emit("chat:read_receipt", receipt);
+            if (context.conversation.type !== "JOB_GROUP") {
+                io?.to(`conversation_${context.conversation.id}`).emit("chat:read_receipt", receipt);
+            }
+            if (context.conversation.type === "JOB_GROUP") {
+                for (const userId of context.participants.userIds) {
+                    if (Number(userId) !== Number(req.user.id)) io?.to(`user_${userId}`).emit("chat:read_receipt", receipt);
+                }
+            } else {
+                const senderUserId = Number(req.user.id) === Number(context.participants.candidateUserId)
+                    ? context.participants.recruiterUserId : context.participants.candidateUserId;
+                io?.to(`user_${senderUserId}`).emit("chat:read_receipt", receipt);
+            }
         }
         return res.json({ success: true, readAt, updatedCount });
     } catch (error) { next(error); }

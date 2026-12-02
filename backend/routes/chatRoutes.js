@@ -14,6 +14,7 @@ import {
     sendMessage,
     updateConversationStatus,
 } from "../controllers/chatController.js";
+import { getOrCreateJobGroupChat, listMyJobGroupChats } from "../controllers/groupChatController.js";
 
 const router = express.Router();
 
@@ -21,6 +22,9 @@ const router = express.Router();
 router.use(protect);
 
 router.get("/inbox", getInbox);
+router.get("/groups", listMyJobGroupChats);
+router.get("/jobs/:jobId/group", getOrCreateJobGroupChat);
+router.post("/jobs/:jobId/group", getOrCreateJobGroupChat);
 router.get("/messages/:messageId/attachment", downloadChatAttachment);
 
 // Create a conversation
