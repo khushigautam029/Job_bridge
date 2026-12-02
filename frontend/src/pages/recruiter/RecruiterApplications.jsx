@@ -552,8 +552,6 @@ const RecruiterApplications = () => {
                         applied.
                     </p>
                 </div>
-
-
             </section>
 
             {/* BACK BUTTON — shown only when opened from a specific job */}

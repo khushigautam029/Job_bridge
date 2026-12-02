@@ -1,7 +1,7 @@
 ﻿import {
-    ArrowLeft, Check, CheckCheck, ChevronDown, Circle,
+    ArrowLeft, BriefcaseBusiness, Check, CheckCheck, ChevronDown, Circle,
     Download, FileText, MessageCircle, MoreHorizontal, Paperclip, Search, Send,
-    ShieldCheck, Sparkles, Video, X
+    MapPin, Plus, ShieldCheck, Sparkles, UserRoundCheck, Users, Video, X
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import toast from "react-hot-toast";
@@ -15,6 +15,23 @@ import {
 const statusLabel = { PENDING: "Pending", ACCEPTED: "Accepted", DECLINED: "Declined" };
 const statusTone = { ACCEPTED: "bg-emerald-50 text-emerald-700", PENDING: "bg-amber-50 text-amber-700", DECLINED: "bg-slate-100 text-slate-500", SHORTLISTED: "bg-indigo-50 text-indigo-700", INTERVIEW: "bg-sky-50 text-sky-700", SELECTED: "bg-emerald-50 text-emerald-700" };
 const colors = ["bg-violet-100 text-violet-700", "bg-sky-100 text-sky-700", "bg-rose-100 text-rose-700", "bg-amber-100 text-amber-700", "bg-emerald-100 text-emerald-700", "bg-fuchsia-100 text-fuchsia-700"];
+const groupJobPreviews = [
+    {
+        id: "preview-product-designer", title: "Senior Product Designer", company: "Tech Solutions Pvt Ltd", location: "Remote · India", applicants: 18,
+        candidates: [
+            { id: 1, name: "Aarav Mehta", email: "aarav.mehta@example.com", experience: "6 years experience", interview: "Completed Nov 28", initials: "AM", color: colors[0] },
+            { id: 2, name: "Priya Sharma", email: "priya.sharma@example.com", experience: "5 years experience", interview: "Completed Nov 27", initials: "PS", color: colors[2] },
+            { id: 3, name: "Rohan Kapoor", email: "rohan.kapoor@example.com", experience: "7 years experience", interview: "Completed Nov 25", initials: "RK", color: colors[1] },
+        ],
+    },
+    {
+        id: "preview-financial-analyst", title: "Financial Analyst", company: "Tech Solutions Pvt Ltd", location: "Bengaluru · Hybrid", applicants: 24,
+        candidates: [
+            { id: 4, name: "Khushi Gautam", email: "khushi.gautam@example.com", experience: "4 years experience", interview: "Completed Nov 26", initials: "KG", color: colors[3] },
+            { id: 5, name: "Neha Verma", email: "neha.verma@example.com", experience: "3 years experience", interview: "Completed Nov 24", initials: "NV", color: colors[4] },
+        ],
+    },
+];
 const initials = (name = "") => name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toUpperCase() || "JB";
 const timeLabel = (date) => {
     if (!date) return "";
@@ -69,6 +86,11 @@ export default function Messages({ recruiter = false }) {
     const [error, setError] = useState("");
     const [onlineIds, setOnlineIds] = useState([]);
     const [typingUser, setTypingUser] = useState(null);
+    const [groupWizardOpen, setGroupWizardOpen] = useState(false);
+    const [selectedGroupJob, setSelectedGroupJob] = useState(null);
+    const [activeGroupChat, setActiveGroupChat] = useState(null);
+    const [groupDraft, setGroupDraft] = useState("");
+    const [groupMessages, setGroupMessages] = useState([]);
     const socketRef = useRef(null);
     const activeIdRef = useRef(null);
     const typingTimeoutRef = useRef(null);
@@ -198,9 +220,33 @@ export default function Messages({ recruiter = false }) {
     useEffect(() => { messagesEndRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages, typingUser]);
 
     const chooseConversation = (thread) => {
+        setActiveGroupChat(null);
         setTab("conversations");
         setActiveId(thread.id);
         setInbox((current) => ({ ...current, conversations: current.conversations.map((item) => item.id === thread.id ? { ...item, unread: 0 } : item) }));
+    };
+
+    const openGroupChatPreview = () => {
+        if (!selectedGroupJob) return;
+        setActiveGroupChat(selectedGroupJob);
+        setGroupMessages([
+            { id: 1, sender: "recruiter", name: "You", text: `Welcome to the ${selectedGroupJob.title} candidate group. I’ll share updates and next steps here.`, time: new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) },
+        ]);
+        setGroupDraft("");
+        setGroupWizardOpen(false);
+        setSelectedGroupJob(null);
+        setActiveId(null);
+    };
+
+    const sendGroupPreviewMessage = (event) => {
+        event.preventDefault();
+        const message = groupDraft.trim();
+        if (!message) return;
+        setGroupMessages((current) => [...current, {
+            id: Date.now(), sender: "recruiter", name: "You", text: message,
+            time: new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }),
+        }]);
+        setGroupDraft("");
     };
 
     const handleRequest = async (thread) => {
