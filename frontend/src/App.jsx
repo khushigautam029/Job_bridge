@@ -48,7 +48,6 @@ import Candidates from "./pages/recruiter/Candidate";
 import Jobs from "./pages/recruiter/Jobs";
 import PostJob from "./pages/recruiter/PostJob";
 import RecruiterApplications from "./pages/recruiter/RecruiterApplications";
-import RecruiterGroupChat from "./pages/recruiter/RecruiterGroupChat";
 import RecruiterInterviews from "./pages/recruiter/RecruiterInterviews";
 import RecruiterJobDetails from "./pages/recruiter/RecruiterJobDetails";
 import RecruiterLayout from "./pages/recruiter/RecruiterLayout";
@@ -244,7 +243,6 @@ const App = () => {
                         <Route path="jobs" element={<Jobs />} />
                         <Route path="jobs/:jobId" element={<RecruiterJobDetails />} />
                         <Route path="jobs/:jobId/applications" element={<RecruiterApplications />} />
-                        <Route path="jobs/:jobId/group-chat" element={<RecruiterGroupChat />} />
                         <Route path="applications" element={<RecruiterApplications />} />
                         <Route path="candidates" element={<Candidates />} />
                         <Route path="interviews" element={<RecruiterInterviews />} />
