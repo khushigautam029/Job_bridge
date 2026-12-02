@@ -2,6 +2,15 @@ import api from "./api";
 
 export const getChatInbox = async () => (await api.get("/chat/inbox")).data;
 
+export const getJobGroupChat = async (jobId) =>
+    (await api.get(`/chat/jobs/${jobId}/group`)).data;
+
+export const createJobGroupChat = async (jobId) =>
+    (await api.post(`/chat/jobs/${jobId}/group`)).data;
+
+export const getMyGroupChats = async () =>
+    (await api.get("/chat/groups")).data;
+
 export const requestChat = async (applicationId) =>
     (await api.post("/chat/conversations", { applicationId })).data;
 

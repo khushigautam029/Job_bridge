@@ -998,6 +998,11 @@ const getRecruiterApplications = async (userId) => {
                 ],
             },
             {
+                model: Interview,
+                as: "interviews",
+                attributes: ["id", "status", "scheduledAt"],
+            },
+            {
                 model: AtsAnalysis,
                 as: "atsAnalysis",
                 required: false,
