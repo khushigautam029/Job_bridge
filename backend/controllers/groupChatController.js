@@ -73,7 +73,7 @@ export const getOrCreateJobGroupChat = async (req, res, next) => {
             order: [["role", "ASC"], ["joinedAt", "ASC"]],
         });
         const io = getIOIfInitialized();
-        if (created) {
+        if (created || req.method === "POST") {
             for (const userId of eligibleUserIds) io?.to(`user_${userId}`).emit("chat:group_added", { conversationId: conversation.id, jobId: job.id });
         }
 
