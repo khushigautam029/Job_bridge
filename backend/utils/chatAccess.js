@@ -35,10 +35,17 @@ export const hasCompletedInterview = (application) =>
 
 export const isEligibleForJobGroupChat = (application) => {
     const interviews = application?.interviews || [];
-    const hasInterview = interviews.some((interview) => ["SCHEDULED", "COMPLETED", "RESCHEDULED"].includes(interview.status));
-    return ["SHORTLISTED", "INTERVIEW"].includes(application?.status)
-        && hasInterview
-        && hasCompletedInterview(application);
+    const isShortlisted = application?.status === "SHORTLISTED";
+    const hasInterview = interviews.some((interview) =>
+        ["SCHEDULED", "RESCHEDULED", "COMPLETED"].includes(interview.status)
+    );
+    const selectedForInterview = application?.status === "INTERVIEW" && hasInterview;
+    const completedAndWaitingForResult = application?.status === "INTERVIEW"
+        && interviews.some((interview) => interview.status === "COMPLETED");
+
+    // These are alternative qualifying stages: shortlisted, interview scheduled,
+    // or interview completed while the application is still in the interview stage.
+    return isShortlisted || selectedForInterview || completedAndWaitingForResult;
 };
 
 export const canRequestChat = (application) => {

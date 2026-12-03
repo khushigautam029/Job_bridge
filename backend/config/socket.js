@@ -12,6 +12,7 @@ const initializeSocket = (httpServer) => {
         .split(",")
         .map((origin) => origin.trim());
 
+    // Create Socket.IO Server instance with CORS configuration
     io = new Server(httpServer, {
         cors: {
             origin: allowedOrigins,
