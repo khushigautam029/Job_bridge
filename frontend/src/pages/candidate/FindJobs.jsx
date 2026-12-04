@@ -4,6 +4,7 @@ import {
     ChevronDown,
     MapPin,
     Search,
+    Share2,
     Users,
 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -247,6 +248,44 @@ const FindJobs = () => {
 
     const { pageItems: pageJobs, currentPage, setCurrentPage, pageCount } =
         usePagination(filteredJobs, JSON.stringify([search, location, jobType, experience, category, sortBy, company]));
+
+    const shareJob = async (job) => {
+        const jobUrl = `${window.location.origin}/candidate/jobs/${job.id}`;
+        const shareData = {
+            title: job.title,
+            text: `Check out this ${job.title} opportunity at ${job.company} on JobBridge.`,
+            url: jobUrl,
+        };
+
+        try {
+            if (navigator.share) {
+                await navigator.share(shareData);
+                return;
+            }
+
+            if (navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(jobUrl);
+                toast.success("Job link copied. Share it with your friends!");
+                return;
+            }
+
+            toast.error("Sharing is not supported by this browser.");
+        } catch (shareError) {
+            // Closing the native share sheet is not an error.
+            if (shareError.name === "AbortError") return;
+
+            try {
+                if (navigator.clipboard?.writeText) {
+                    await navigator.clipboard.writeText(jobUrl);
+                    toast.success("Job link copied. Share it with your friends!");
+                } else {
+                    toast.error("Unable to share this job. Please copy the job link manually.");
+                }
+            } catch {
+                toast.error("Unable to share this job. Please try again.");
+            }
+        }
+    };
 
     const toggleSavedJob = async (jobId) => {
         if (
@@ -562,24 +601,40 @@ const FindJobs = () => {
                                         </div>
                                     </div>
 
-                                    {/* Save */}
-                                    <button
-                                        type="button"
-                                        onClick={() =>
-                                            toggleSavedJob(job.id)
-                                        }
-                                        aria-label={
-                                            savedJobs.includes(job.id)
-                                                ? "Remove saved job"
-                                                : "Save job"
-                                        }
-                                        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition ${savedJobs.includes(job.id)
-                                            ? "border-indigo-200 bg-indigo-50 text-indigo-600"
-                                            : "border-slate-200 text-slate-400 hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-600"
+                                    {/* Save and Share Actions */}
+                                    <div className="flex shrink-0 items-center gap-2">
+                                        <button
+                                            type="button"
+                                            onClick={() => toggleSavedJob(job.id)}
+                                            aria-label={
+                                                savedJobs.includes(job.id)
+                                                    ? "Remove saved job"
+                                                    : "Save job"
+                                            }
+                                            title={
+                                                savedJobs.includes(job.id)
+                                                    ? "Remove saved job"
+                                                    : "Save job"
+                                            }
+                                            className={`flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                                                savedJobs.includes(job.id)
+                                                    ? "border-indigo-200 bg-indigo-50 text-indigo-600"
+                                                    : "border-slate-200 text-slate-400 hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-600"
                                             }`}
-                                    >
-                                        <Bookmark size={18} />
-                                    </button>
+                                        >
+                                            <Bookmark size={18} />
+                                        </button>
+
+                                        <button
+                                            type="button"
+                                            onClick={() => shareJob(job)}
+                                            aria-label={`Share ${job.title} job`}
+                                            title="Share job"
+                                            className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 text-slate-400 transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-600"
+                                        >
+                                            <Share2 size={18} />
+                                        </button>
+                                    </div>
                                 </div>
 
                                 {/* Bottom */}
