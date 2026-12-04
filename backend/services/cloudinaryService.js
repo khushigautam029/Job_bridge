@@ -1,0 +1,28 @@
+
+import cloudinary from "../config/cloudinary.js";
+
+const generateShortUploadSignature = (userId) => {
+    const timestamp = Math.round(Date.now() / 1000);
+
+    const folder = `jobbridge/shorts/${userId}`;
+
+    const paramsToSign = {
+        timestamp,
+        folder,
+    };
+
+    const signature = cloudinary.utils.api_sign_request(
+        paramsToSign,
+        process.env.CLOUDINARY_API_SECRET
+    );
+
+    return {
+        timestamp,
+        signature,
+        folder,
+        cloudName: process.env.CLOUDINARY_CLOUD_NAME,
+        apiKey: process.env.CLOUDINARY_API_KEY,
+    };
+};
+
+export default generateShortUploadSignature;
