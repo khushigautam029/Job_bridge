@@ -232,7 +232,7 @@ const CandidateLayout = () => {
             {/* HEADER */}
 
             <header className="candidate-header relative z-50 border-b border-slate-200 bg-white-50">
-                <div className="mx-auto flex h-16 max-w-[1400px] items-center justify-between px-5 sm:px-7 lg:px-8">
+                <div className="mx-auto flex h-16 max-w-[1400px] items-center justify-between px-4 sm:px-7 lg:px-8">
                     {/* LOGO */}
                     <button
                         type="button"
@@ -462,7 +462,7 @@ const CandidateLayout = () => {
 
                 {/* MOBILE MENU */}
                 {mobileMenuOpen && (
-                    <div className="candidate-mobile-menu border-t border-slate-100 bg-white lg:hidden">
+                    <div className="candidate-mobile-menu max-h-[calc(100dvh-4rem)] overflow-y-auto border-t border-slate-100 bg-white lg:hidden">
                         <nav className="mx-auto max-w-[1400px] px-5 py-3 sm:px-7 lg:px-8">
                             <div className="space-y-1">
                                 {navigation.map((item) => {
@@ -494,8 +494,8 @@ const CandidateLayout = () => {
 
 
             {/* PAGE CONTENT */}
-            <main className="mx-auto max-w-[1440px] px-5 py-6 sm:px-7 lg:px-10">
-                <section key={location.pathname}>
+            <main className="mx-auto w-full min-w-0 max-w-[1440px] px-4 py-4 sm:px-7 sm:py-6 lg:px-10">
+                <section key={location.pathname} className="min-w-0">
                     <Outlet />
                 </section>
             </main>
