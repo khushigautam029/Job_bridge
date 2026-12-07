@@ -2,6 +2,14 @@
 import cloudinary from "../config/cloudinary.js";
 
 const generateShortUploadSignature = (userId) => {
+    if (
+        !process.env.CLOUDINARY_CLOUD_NAME ||
+        !process.env.CLOUDINARY_API_KEY ||
+        !process.env.CLOUDINARY_API_SECRET
+    ) {
+        throw new Error("Cloudinary video uploads are not configured.");
+    }
+
     const timestamp = Math.round(Date.now() / 1000);
 
     const folder = `jobbridge/shorts/${userId}`;

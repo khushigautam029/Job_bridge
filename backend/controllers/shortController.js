@@ -15,6 +15,89 @@ import generateShortUploadSignature, {
 } from "../services/cloudinaryService.js";
 import asyncHandler from "../utils/asyncHandler.js";
 
+const getShortCommentInclude = () => ({
+    model: ShortComment,
+    as: "comments",
+    attributes: ["id", "shortId", "candidateId", "comment", "createdAt"],
+    separate: true,
+    limit: 3,
+    order: [["createdAt", "DESC"], ["id", "DESC"]],
+    include: [
+        {
+            model: CandidateProfile,
+            as: "candidate",
+            attributes: ["id", "profileImage"],
+            required: true,
+            include: [
+                {
+                    model: User,
+                    as: "user",
+                    attributes: ["id", "name"],
+                    required: true,
+                    where: { isActive: true },
+                },
+            ],
+        },
+    ],
+});
+
+const addShortEngagementData = async (shorts, candidateId = null) => {
+    if (shorts.length === 0) return [];
+
+    const shortIds = shorts.map((short) => short.id);
+    const where = { shortId: { [Op.in]: shortIds } };
+    const [likeCounts, commentCounts, candidateLikes] = await Promise.all([
+        ShortLike.findAll({
+            attributes: ["shortId", [fn("COUNT", col("id")), "count"]],
+            where,
+            group: ["shortId"],
+            raw: true,
+        }),
+        ShortComment.findAll({
+            attributes: ["shortId", [fn("COUNT", col("id")), "count"]],
+            where,
+            group: ["shortId"],
+            raw: true,
+        }),
+        candidateId
+            ? ShortLike.findAll({
+                attributes: ["shortId"],
+                where: { ...where, candidateId },
+                raw: true,
+            })
+            : Promise.resolve([]),
+    ]);
+
+    const likeCountByShortId = new Map(
+        likeCounts.map((item) => [Number(item.shortId), Number(item.count)])
+    );
+    const commentCountByShortId = new Map(
+        commentCounts.map((item) => [Number(item.shortId), Number(item.count)])
+    );
+    const likedShortIds = new Set(
+        candidateLikes.map((like) => Number(like.shortId))
+    );
+
+    return shorts.map((short) => {
+        const shortData = short.toJSON();
+        return {
+            ...shortData,
+            comments: (shortData.comments || []).map((comment) => ({
+                ...comment,
+                isOwn: candidateId !== null && comment.candidateId === candidateId,
+            })),
+            likeCount: likeCountByShortId.get(short.id) || 0,
+            commentCount: commentCountByShortId.get(short.id) || 0,
+            isLiked: likedShortIds.has(short.id),
+        };
+    });
+};
+
+const parsePositiveId = (value) => {
+    const id = Number(value);
+    return Number.isInteger(id) && id > 0 ? id : null;
+};
+
 export const generateUploadSignature = asyncHandler(
     async (req, res) => {
         const uploadData = generateShortUploadSignature(
@@ -44,6 +127,17 @@ export const completeShortUpload = asyncHandler(
             });
         }
 
+        if (
+            caption !== undefined &&
+            caption !== null &&
+            (typeof caption !== "string" || caption.trim().length > 2000)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Caption must be a string of 2000 characters or fewer",
+            });
+        }
+
         // 2. Find recruiter's profile
         const recruiterProfile =
             await RecruiterProfile.findOne({
@@ -63,12 +157,6 @@ export const completeShortUpload = asyncHandler(
         const video = await getUploadedShortDetails(
             publicId
         );
-
-        console.log("Cloudinary video details:", video);
-
-        console.log("Video duration:", video.duration);
-        console.log("Video format:", video.format);
-        console.log("Video resource type:", video.resource_type);
 
         // 4. Verify video belongs to this recruiter
         const expectedFolder =
@@ -120,7 +208,7 @@ export const completeShortUpload = asyncHandler(
         // 8. Validate file size (maximum 100 MB)
         const maxFileSize = 100 * 1024 * 1024;
 
-        if (video.bytes > maxFileSize) {
+        if (!Number.isFinite(Number(video.bytes)) || Number(video.bytes) > maxFileSize) {
             return res.status(400).json({
                 success: false,
                 message: "Video size cannot exceed 100 MB",
@@ -162,18 +250,42 @@ export const completeShortUpload = asyncHandler(
         const short = await Short.create({
             recruiterId: recruiterProfile.id,
             jobId: jobId || null,
-            caption: caption || null,
+            caption: caption?.trim() || null,
             videoUrl: video.secure_url,
             videoPublicId: video.public_id,
             duration: Math.round(videoDuration),
             status: "PUBLISHED",
         });
+        const publishedShort = await Short.findByPk(short.id, {
+            include: [
+                {
+                    model: RecruiterProfile,
+                    as: "recruiter",
+                    attributes: ["id", "designation"],
+                    include: [
+                        {
+                            model: User,
+                            as: "user",
+                            attributes: ["id", "name"],
+                        },
+                        {
+                            model: Company,
+                            as: "company",
+                            attributes: ["id", "name", "logo"],
+                            required: false,
+                        },
+                    ],
+                },
+                getShortCommentInclude(),
+            ],
+        });
+        const [shortWithEngagement] = await addShortEngagementData([publishedShort]);
 
         return res.status(201).json({
             success: true,
             message: "Short uploaded successfully",
             data: {
-                short,
+                short: shortWithEngagement,
             },
         });
     }
@@ -230,9 +342,28 @@ export const getMyShorts = asyncHandler(
             await Short.findAndCountAll({
                 where: {
                     recruiterId: recruiterProfile.id,
+                    status: "PUBLISHED",
                 },
 
                 include: [
+                    {
+                        model: RecruiterProfile,
+                        as: "recruiter",
+                        attributes: ["id", "designation"],
+                        include: [
+                            {
+                                model: User,
+                                as: "user",
+                                attributes: ["id", "name"],
+                            },
+                            {
+                                model: Company,
+                                as: "company",
+                                attributes: ["id", "name", "logo"],
+                                required: false,
+                            },
+                        ],
+                    },
                     {
                         model: Job,
                         as: "job",
@@ -246,10 +377,12 @@ export const getMyShorts = asyncHandler(
                         ],
                         required: false,
                     },
+                    getShortCommentInclude(),
                 ],
 
                 order: [
                     ["createdAt", "DESC"],
+                    ["id", "DESC"],
                 ],
 
                 limit,
@@ -258,13 +391,14 @@ export const getMyShorts = asyncHandler(
 
         // 6. Calculate total pages
         const totalPages = Math.ceil(count / limit);
+        const shortsWithEngagement = await addShortEngagementData(shorts);
 
         // 7. Return response
         return res.status(200).json({
             success: true,
             message: "Shorts fetched successfully",
             data: {
-                shorts,
+                shorts: shortsWithEngagement,
                 pagination: {
                     currentPage: page,
                     limit,
@@ -334,6 +468,7 @@ export const getShortById = asyncHandler(
                     ],
                     required: false,
                 },
+                getShortCommentInclude(),
             ],
         });
 
@@ -497,6 +632,7 @@ export const updateShort = asyncHandler(
                     ],
                     required: false,
                 },
+                getShortCommentInclude(),
             ],
         });
 
@@ -667,6 +803,7 @@ export const getCandidateShortsFeed = asyncHandler(async (req, res) => {
                 ],
                 required: false,
             },
+            getShortCommentInclude(),
         ],
 
         // Latest Shorts first
@@ -681,61 +818,10 @@ export const getCandidateShortsFeed = asyncHandler(async (req, res) => {
     });
 
     // 5. Get the IDs of Shorts on the current page
-    const shortIds = shorts.map((short) => short.id);
-
-    let likeCountMap = {};
-    let likedShortIds = new Set();
-
-    // 6. Fetch like information only if Shorts exist
-    if (shortIds.length > 0) {
-        // Get total likes for each Short
-        const likeCounts = await ShortLike.findAll({
-            attributes: [
-                "shortId",
-                [fn("COUNT", col("id")), "likeCount"],
-            ],
-            where: {
-                shortId: {
-                    [Op.in]: shortIds,
-                },
-            },
-            group: ["shortId"],
-            raw: true,
-        });
-
-        // Convert like counts into a lookup object
-        likeCounts.forEach((item) => {
-            likeCountMap[item.shortId] = Number(item.likeCount);
-        });
-
-        // Find Shorts liked by the current candidate
-        const candidateLikes = await ShortLike.findAll({
-            attributes: ["shortId"],
-            where: {
-                shortId: {
-                    [Op.in]: shortIds,
-                },
-                candidateId: candidateProfile.id,
-            },
-            raw: true,
-        });
-
-        // Store liked Short IDs in a Set
-        likedShortIds = new Set(
-            candidateLikes.map((like) => like.shortId)
-        );
-    }
-
-    // 7. Add likeCount and isLiked to every Short
-    const shortsWithLikeData = shorts.map((short) => {
-        const shortData = short.toJSON();
-
-        return {
-            ...shortData,
-            likeCount: likeCountMap[short.id] || 0,
-            isLiked: likedShortIds.has(short.id),
-        };
-    });
+    const shortsWithLikeData = await addShortEngagementData(
+        shorts,
+        candidateProfile.id
+    );
 
     // 8. Pagination details
     const totalPages = Math.ceil(count / limit);
@@ -761,6 +847,10 @@ export const getCandidateShortsFeed = asyncHandler(async (req, res) => {
 
 export const likeShort = asyncHandler(async (req, res) => {
     const { shortId } = req.params;
+    const id = parsePositiveId(shortId);
+    if (!id) {
+        return res.status(400).json({ success: false, message: "Invalid Short ID" });
+    }
 
     // 1. Find the candidate profile using the logged-in user's ID
     const candidateProfile = await CandidateProfile.findOne({
@@ -779,7 +869,7 @@ export const likeShort = asyncHandler(async (req, res) => {
     // 2. Check whether the short exists and is published
     const short = await Short.findOne({
         where: {
-            id: shortId,
+            id,
             status: "PUBLISHED",
         },
     });
@@ -827,6 +917,10 @@ export const likeShort = asyncHandler(async (req, res) => {
 
 export const unlikeShort = asyncHandler(async (req, res) => {
     const { shortId } = req.params;
+    const id = parsePositiveId(shortId);
+    if (!id) {
+        return res.status(400).json({ success: false, message: "Invalid Short ID" });
+    }
 
     // 1. Find the candidate profile
     const candidateProfile = await CandidateProfile.findOne({
@@ -845,7 +939,7 @@ export const unlikeShort = asyncHandler(async (req, res) => {
     // 2. Check whether the short exists
     const short = await Short.findOne({
         where: {
-            id: shortId,
+            id,
             status: "PUBLISHED",
         },
     });
@@ -888,6 +982,11 @@ export const unlikeShort = asyncHandler(async (req, res) => {
 export const addShortComment = asyncHandler(async (req, res) => {
     const { shortId } = req.params;
     const { comment } = req.body;
+    const id = parsePositiveId(shortId);
+
+    if (!id) {
+        return res.status(400).json({ success: false, message: "Invalid Short ID" });
+    }
 
     // 1. Validate comment
     if (!comment || typeof comment !== "string" || !comment.trim()) {
@@ -921,7 +1020,7 @@ export const addShortComment = asyncHandler(async (req, res) => {
     // 3. Check whether the short exists and is published
     const short = await Short.findOne({
         where: {
-            id: shortId,
+            id,
             status: "PUBLISHED",
         },
     });
@@ -969,6 +1068,10 @@ export const addShortComment = asyncHandler(async (req, res) => {
 
 export const getShortComments = asyncHandler(async (req, res) => {
     const { shortId } = req.params;
+    const id = parsePositiveId(shortId);
+    if (!id) {
+        return res.status(400).json({ success: false, message: "Invalid Short ID" });
+    }
 
     // 1. Pagination
     const page = Number(req.query.page) || 1;
@@ -992,7 +1095,7 @@ export const getShortComments = asyncHandler(async (req, res) => {
     // 2. Check published short
     const short = await Short.findOne({
         where: {
-            id: shortId,
+            id,
             status: "PUBLISHED",
         },
         attributes: ["id"],
@@ -1048,7 +1151,10 @@ export const getShortComments = asyncHandler(async (req, res) => {
         success: true,
         message: "Comments fetched successfully",
         data: {
-            comments,
+            comments: comments.map((comment) => ({
+                ...comment.toJSON(),
+                isOwn: comment.candidateId === candidateProfile.id,
+            })),
             pagination: {
                 currentPage: page,
                 limit,
@@ -1065,6 +1171,12 @@ export const getShortComments = asyncHandler(async (req, res) => {
 export const updateShortComment = asyncHandler(async (req, res) => {
     const { shortId, commentId } = req.params;
     const { comment } = req.body;
+    const id = parsePositiveId(shortId);
+    const commentRecordId = parsePositiveId(commentId);
+
+    if (!id || !commentRecordId) {
+        return res.status(400).json({ success: false, message: "Invalid Short or comment ID" });
+    }
 
     // 1. Validate comment
     if (!comment || typeof comment !== "string" || !comment.trim()) {
@@ -1098,8 +1210,8 @@ export const updateShortComment = asyncHandler(async (req, res) => {
     // 3. Find comment belonging to this candidate and short
     const existingComment = await ShortComment.findOne({
         where: {
-            id: commentId,
-            shortId,
+            id: commentRecordId,
+            shortId: id,
             candidateId: candidateProfile.id,
         },
     });
@@ -1149,6 +1261,12 @@ export const updateShortComment = asyncHandler(async (req, res) => {
 
 export const deleteShortComment = asyncHandler(async (req, res) => {
     const { shortId, commentId } = req.params;
+    const id = parsePositiveId(shortId);
+    const commentRecordId = parsePositiveId(commentId);
+
+    if (!id || !commentRecordId) {
+        return res.status(400).json({ success: false, message: "Invalid Short or comment ID" });
+    }
 
     // 1. Find candidate profile
     const candidateProfile = await CandidateProfile.findOne({
@@ -1167,8 +1285,8 @@ export const deleteShortComment = asyncHandler(async (req, res) => {
     // 2. Find comment belonging to this candidate and short
     const existingComment = await ShortComment.findOne({
         where: {
-            id: commentId,
-            shortId,
+            id: commentRecordId,
+            shortId: id,
             candidateId: candidateProfile.id,
         },
     });
