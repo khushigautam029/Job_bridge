@@ -1,12 +1,13 @@
+import { Op, col, fn } from "sequelize";
 import Company from "../models/Company.js";
 import {
     CandidateProfile,
+    Job,
+    RecruiterProfile,
+    Short,
     ShortLike,
+    User
 } from "../models/index.js";
-import Job from "../models/Job.js";
-import RecruiterProfile from "../models/RecruiterProfile.js";
-import Short from "../models/Short.js";
-import User from "../models/User.js";
 import generateShortUploadSignature, {
     deleteShortVideo,
     getUploadedShortDetails,
@@ -600,19 +601,32 @@ export const getCandidateShortsFeed = asyncHandler(async (req, res) => {
 
     const offset = (page - 1) * limit;
 
-    // 3. Fetch published Shorts
+    // 3. Find the logged-in candidate's profile
+    const candidateProfile = await CandidateProfile.findOne({
+        where: {
+            userId: req.user.id,
+        },
+        attributes: ["id"],
+    });
+
+    if (!candidateProfile) {
+        return res.status(404).json({
+            success: false,
+            message: "Candidate profile not found",
+        });
+    }
+
+    // 4. Fetch published Shorts
     const { count, rows: shorts } = await Short.findAndCountAll({
         where: {
             status: "PUBLISHED",
         },
 
-        // 4. Include recruiter and company information
         include: [
             {
                 model: RecruiterProfile,
                 as: "recruiter",
                 attributes: ["id", "designation"],
-
                 required: true,
 
                 include: [
@@ -639,8 +653,6 @@ export const getCandidateShortsFeed = asyncHandler(async (req, res) => {
                     },
                 ],
             },
-
-            // 5. Include associated job information
             {
                 model: Job,
                 as: "job",
@@ -656,7 +668,7 @@ export const getCandidateShortsFeed = asyncHandler(async (req, res) => {
             },
         ],
 
-        // 6. Latest Shorts first
+        // Latest Shorts first
         order: [
             ["createdAt", "DESC"],
             ["id", "DESC"],
@@ -667,7 +679,64 @@ export const getCandidateShortsFeed = asyncHandler(async (req, res) => {
         distinct: true,
     });
 
-    // 7. Pagination details
+    // 5. Get the IDs of Shorts on the current page
+    const shortIds = shorts.map((short) => short.id);
+
+    let likeCountMap = {};
+    let likedShortIds = new Set();
+
+    // 6. Fetch like information only if Shorts exist
+    if (shortIds.length > 0) {
+        // Get total likes for each Short
+        const likeCounts = await ShortLike.findAll({
+            attributes: [
+                "shortId",
+                [fn("COUNT", col("id")), "likeCount"],
+            ],
+            where: {
+                shortId: {
+                    [Op.in]: shortIds,
+                },
+            },
+            group: ["shortId"],
+            raw: true,
+        });
+
+        // Convert like counts into a lookup object
+        likeCounts.forEach((item) => {
+            likeCountMap[item.shortId] = Number(item.likeCount);
+        });
+
+        // Find Shorts liked by the current candidate
+        const candidateLikes = await ShortLike.findAll({
+            attributes: ["shortId"],
+            where: {
+                shortId: {
+                    [Op.in]: shortIds,
+                },
+                candidateId: candidateProfile.id,
+            },
+            raw: true,
+        });
+
+        // Store liked Short IDs in a Set
+        likedShortIds = new Set(
+            candidateLikes.map((like) => like.shortId)
+        );
+    }
+
+    // 7. Add likeCount and isLiked to every Short
+    const shortsWithLikeData = shorts.map((short) => {
+        const shortData = short.toJSON();
+
+        return {
+            ...shortData,
+            likeCount: likeCountMap[short.id] || 0,
+            isLiked: likedShortIds.has(short.id),
+        };
+    });
+
+    // 8. Pagination details
     const totalPages = Math.ceil(count / limit);
 
     return res.status(200).json({
@@ -675,7 +744,7 @@ export const getCandidateShortsFeed = asyncHandler(async (req, res) => {
         message: "Shorts feed fetched successfully",
 
         data: {
-            shorts,
+            shorts: shortsWithLikeData,
 
             pagination: {
                 currentPage: page,

@@ -26,6 +26,7 @@ import Payment from "./Payment.js";
 import RecruiterProfile from "./RecruiterProfile.js";
 import SavedJob from "./SavedJob.js";
 import Short from "./Short.js";
+import ShortComment from "./ShortComment.js";
 import ShortLike from "./ShortLike.js";
 import Skill from "./Skill.js";
 import User from "./User.js";
@@ -560,10 +561,34 @@ ShortLike.belongsTo(CandidateProfile, {
     as: "candidate",
 });
 
+// Short and ShortComment associations
+Short.hasMany(ShortComment, {
+    foreignKey: "shortId",
+    as: "comments",
+    onDelete: "CASCADE",
+});
+
+ShortComment.belongsTo(Short, {
+    foreignKey: "shortId",
+    as: "short",
+});
+
+// CandidateProfile and ShortComment associations
+CandidateProfile.hasMany(ShortComment, {
+    foreignKey: "candidateId",
+    as: "shortComments",
+    onDelete: "CASCADE",
+});
+
+ShortComment.belongsTo(CandidateProfile, {
+    foreignKey: "candidateId",
+    as: "candidate",
+});
+
 export {
     AiConversation, AiMessage, Application, ApplicationPassPlan, ApplicationStatusHistory, AtsAnalysis, CandidateEducation, CandidateExperience, CandidatePlan, CandidateProfile, CandidateProject,
     CandidateSkill, ChatConversation,
     ChatConversationMember, ChatMessage, Company, Interview, Job, JobCategory, JobSkill, MockInterview, MockInterviewQuestion, MockInterviewReport, Notification, Payment, RecruiterProfile,
-    SavedJob, Short, ShortLike, Skill, User, UserPreference
+    SavedJob, Short, ShortComment, ShortLike, Skill, User, UserPreference
 };
 
