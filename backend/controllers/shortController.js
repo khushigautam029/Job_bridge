@@ -5,6 +5,7 @@ import {
     Job,
     RecruiterProfile,
     Short,
+    ShortComment,
     ShortLike,
     User
 } from "../models/index.js";
@@ -881,3 +882,310 @@ export const unlikeShort = asyncHandler(async (req, res) => {
         },
     });
 });
+
+
+
+export const addShortComment = asyncHandler(async (req, res) => {
+    const { shortId } = req.params;
+    const { comment } = req.body;
+
+    // 1. Validate comment
+    if (!comment || typeof comment !== "string" || !comment.trim()) {
+        return res.status(400).json({
+            success: false,
+            message: "Comment cannot be empty",
+        });
+    }
+
+    if (comment.trim().length > 2000) {
+        return res.status(400).json({
+            success: false,
+            message: "Comment cannot exceed 2000 characters",
+        });
+    }
+
+    // 2. Find candidate profile
+    const candidateProfile = await CandidateProfile.findOne({
+        where: {
+            userId: req.user.id,
+        },
+    });
+
+    if (!candidateProfile) {
+        return res.status(404).json({
+            success: false,
+            message: "Candidate profile not found",
+        });
+    }
+
+    // 3. Check whether the short exists and is published
+    const short = await Short.findOne({
+        where: {
+            id: shortId,
+            status: "PUBLISHED",
+        },
+    });
+
+    if (!short) {
+        return res.status(404).json({
+            success: false,
+            message: "Short not found",
+        });
+    }
+
+    // 4. Create comment
+    const newComment = await ShortComment.create({
+        shortId: short.id,
+        candidateId: candidateProfile.id,
+        comment: comment.trim(),
+    });
+
+    // 5. Fetch comment with candidate details
+    const savedComment = await ShortComment.findByPk(newComment.id, {
+        include: [
+            {
+                model: CandidateProfile,
+                as: "candidate",
+                attributes: ["id", "profileImage"],
+                include: [
+                    {
+                        model: User,
+                        as: "user",
+                        attributes: ["id", "name"],
+                    },
+                ],
+            },
+        ],
+    });
+
+    return res.status(201).json({
+        success: true,
+        message: "Comment added successfully",
+        data: {
+            comment: savedComment,
+        },
+    });
+});
+
+export const getShortComments = asyncHandler(async (req, res) => {
+    const { shortId } = req.params;
+
+    // 1. Pagination
+    const page = Number(req.query.page) || 1;
+    const limit = Number(req.query.limit) || 20;
+
+    if (
+        !Number.isInteger(page) ||
+        page < 1 ||
+        !Number.isInteger(limit) ||
+        limit < 1 ||
+        limit > 50
+    ) {
+        return res.status(400).json({
+            success: false,
+            message: "Invalid pagination values",
+        });
+    }
+
+    const offset = (page - 1) * limit;
+
+    // 2. Check published short
+    const short = await Short.findOne({
+        where: {
+            id: shortId,
+            status: "PUBLISHED",
+        },
+        attributes: ["id"],
+    });
+
+    if (!short) {
+        return res.status(404).json({
+            success: false,
+            message: "Short not found",
+        });
+    }
+
+    // 3. Fetch comments
+    const { count, rows: comments } =
+        await ShortComment.findAndCountAll({
+            where: {
+                shortId: short.id,
+            },
+
+            include: [
+                {
+                    model: CandidateProfile,
+                    as: "candidate",
+                    attributes: ["id", "profileImage"],
+                    required: true,
+                    include: [
+                        {
+                            model: User,
+                            as: "user",
+                            attributes: ["id", "name"],
+                            required: true,
+                            where: {
+                                isActive: true,
+                            },
+                        },
+                    ],
+                },
+            ],
+
+            order: [
+                ["createdAt", "DESC"],
+                ["id", "DESC"],
+            ],
+
+            limit,
+            offset,
+            distinct: true,
+        });
+
+    const totalPages = Math.ceil(count / limit);
+
+    return res.status(200).json({
+        success: true,
+        message: "Comments fetched successfully",
+        data: {
+            comments,
+            pagination: {
+                currentPage: page,
+                limit,
+                totalComments: count,
+                totalPages,
+                hasNextPage: page < totalPages,
+                hasPreviousPage: page > 1,
+            },
+        },
+    });
+});
+
+
+export const updateShortComment = asyncHandler(async (req, res) => {
+    const { shortId, commentId } = req.params;
+    const { comment } = req.body;
+
+    // 1. Validate comment
+    if (!comment || typeof comment !== "string" || !comment.trim()) {
+        return res.status(400).json({
+            success: false,
+            message: "Comment cannot be empty",
+        });
+    }
+
+    if (comment.trim().length > 2000) {
+        return res.status(400).json({
+            success: false,
+            message: "Comment cannot exceed 2000 characters",
+        });
+    }
+
+    // 2. Find candidate profile
+    const candidateProfile = await CandidateProfile.findOne({
+        where: {
+            userId: req.user.id,
+        },
+    });
+
+    if (!candidateProfile) {
+        return res.status(404).json({
+            success: false,
+            message: "Candidate profile not found",
+        });
+    }
+
+    // 3. Find comment belonging to this candidate and short
+    const existingComment = await ShortComment.findOne({
+        where: {
+            id: commentId,
+            shortId,
+            candidateId: candidateProfile.id,
+        },
+    });
+
+    if (!existingComment) {
+        return res.status(404).json({
+            success: false,
+            message: "Comment not found or you are not authorized to edit it",
+        });
+    }
+
+    // 4. Update comment
+    await existingComment.update({
+        comment: comment.trim(),
+    });
+
+    // 5. Fetch updated comment with candidate details
+    const updatedComment = await ShortComment.findByPk(
+        existingComment.id,
+        {
+            include: [
+                {
+                    model: CandidateProfile,
+                    as: "candidate",
+                    attributes: ["id", "profileImage"],
+                    include: [
+                        {
+                            model: User,
+                            as: "user",
+                            attributes: ["id", "name"],
+                        },
+                    ],
+                },
+            ],
+        }
+    );
+
+    return res.status(200).json({
+        success: true,
+        message: "Comment updated successfully",
+        data: {
+            comment: updatedComment,
+        },
+    });
+});
+
+
+export const deleteShortComment = asyncHandler(async (req, res) => {
+    const { shortId, commentId } = req.params;
+
+    // 1. Find candidate profile
+    const candidateProfile = await CandidateProfile.findOne({
+        where: {
+            userId: req.user.id,
+        },
+    });
+
+    if (!candidateProfile) {
+        return res.status(404).json({
+            success: false,
+            message: "Candidate profile not found",
+        });
+    }
+
+    // 2. Find comment belonging to this candidate and short
+    const existingComment = await ShortComment.findOne({
+        where: {
+            id: commentId,
+            shortId,
+            candidateId: candidateProfile.id,
+        },
+    });
+
+    if (!existingComment) {
+        return res.status(404).json({
+            success: false,
+            message: "Comment not found or you are not authorized to delete it",
+        });
+    }
+
+    // 3. Delete comment
+    await existingComment.destroy();
+
+    return res.status(200).json({
+        success: true,
+        message: "Comment deleted successfully",
+    });
+});
+
