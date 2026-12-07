@@ -2,6 +2,7 @@ import {
     BriefcaseBusiness,
     CalendarDays,
     ChevronDown,
+    Clapperboard,
     FileText,
     LogOut,
     Menu,
@@ -81,6 +82,11 @@ const RecruiterLayout = () => {
             title: "Interviews",
             icon: CalendarDays,
             path: "/recruiter/interviews",
+        },
+        {
+            title: "Shorts",
+            icon: Clapperboard,
+            path: "/recruiter/shorts",
         },
     ];
 

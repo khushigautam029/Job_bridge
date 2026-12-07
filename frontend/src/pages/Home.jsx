@@ -6,6 +6,7 @@ import {
     CalendarDays,
     CheckCircle2,
     ChevronDown,
+    Clapperboard,
     Code2,
     FileText,
     GraduationCap,
@@ -377,6 +378,16 @@ const Home = () => {
         }
 
         navigate(getInterviewsRoute());
+    };
+
+    const handleShortsNavigation = () => {
+        if (!isLoggedIn) {
+            setAuthAction("shorts");
+            setShowAuthModal(true);
+            return;
+        }
+
+        navigate(userRole === "RECRUITER" ? "/recruiter/shorts" : "/candidate/shorts");
     };
 
     const handleCategoryClick = (category) => {
@@ -862,6 +873,15 @@ const Home = () => {
                                             <CalendarDays size={16} />
                                             Interviews
                                         </button>
+
+                                        <button
+                                            type="button"
+                                            onClick={handleShortsNavigation}
+                                            className="jb-nav-link flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium text-slate-600 transition hover:bg-slate-50 hover:text-indigo-600"
+                                        >
+                                            <Clapperboard size={16} />
+                                            Shorts
+                                        </button>
                                     </>
                                 )}
 
@@ -911,6 +931,15 @@ const Home = () => {
                                     >
                                         <CalendarDays size={16} />
                                         Interviews
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        onClick={handleShortsNavigation}
+                                        className="jb-nav-link flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium text-slate-600 transition hover:bg-slate-50 hover:text-indigo-600"
+                                    >
+                                        <Clapperboard size={16} />
+                                        Shorts
                                     </button>
                                 </>
                             )}

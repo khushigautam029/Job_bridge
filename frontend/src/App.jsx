@@ -34,6 +34,7 @@ import FindJobs from "./pages/candidate/FindJobs";
 import Interviews from "./pages/candidate/Interviews";
 import JobDetails from "./pages/candidate/JobDetails";
 import SavedJobs from "./pages/candidate/SavedJobs";
+import Shorts from "./pages/Shorts";
 
 import Home from "./pages/Home";
 import HomeJobs from "./pages/HomeJobs";
@@ -228,6 +229,7 @@ const App = () => {
                         <Route path="applications" element={<Applications />} />
                         <Route path="saved-jobs" element={<SavedJobs />} />
                         <Route path="interviews" element={<Interviews />} />
+                        <Route path="shorts" element={<Shorts role="CANDIDATE" />} />
                         <Route path="profile" element={<CandidateProfile />} />
                         <Route path="settings" element={<CandidateSettings />} />
                         <Route path="application-plans" element={<ApplicationPlans />} />
@@ -246,6 +248,7 @@ const App = () => {
                         <Route path="applications" element={<RecruiterApplications />} />
                         <Route path="candidates" element={<Candidates />} />
                         <Route path="interviews" element={<RecruiterInterviews />} />
+                        <Route path="shorts" element={<Shorts role="RECRUITER" />} />
                         <Route path="post-job" element={<PostJob />} />
                         <Route path="profile" element={<RecruiterProfile />} />
                         <Route path="settings" element={<RecruiterSetting />} />
