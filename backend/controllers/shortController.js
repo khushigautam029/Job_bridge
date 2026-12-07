@@ -1,4 +1,5 @@
 import generateShortUploadSignature, {
+    deleteShortVideo,
     getUploadedShortDetails,
 } from "../services/cloudinaryService.js";
 
@@ -167,6 +168,407 @@ export const completeShortUpload = asyncHandler(
             data: {
                 short,
             },
+        });
+    }
+);
+
+
+export const getMyShorts = asyncHandler(
+    async (req, res) => {
+        // 1. Get pagination values from query parameters
+        const page =
+            req.query.page === undefined
+                ? 1
+                : Number(req.query.page);
+
+        const limit =
+            req.query.limit === undefined
+                ? 10
+                : Number(req.query.limit);
+
+        // 2. Validate pagination values
+        if (
+            !Number.isInteger(page) ||
+            page < 1 ||
+            !Number.isInteger(limit) ||
+            limit < 1 ||
+            limit > 50
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Page must be positive and limit must be between 1 and 50",
+            });
+        }
+
+        // 3. Find the logged-in recruiter's profile
+        const recruiterProfile =
+            await RecruiterProfile.findOne({
+                where: {
+                    userId: req.user.id,
+                },
+            });
+
+        if (!recruiterProfile) {
+            return res.status(404).json({
+                success: false,
+                message: "Recruiter profile not found",
+            });
+        }
+
+        // 4. Calculate offset for pagination
+        const offset = (page - 1) * limit;
+
+        // 5. Fetch recruiter's Shorts with associated job details
+        const { count, rows: shorts } =
+            await Short.findAndCountAll({
+                where: {
+                    recruiterId: recruiterProfile.id,
+                },
+
+                include: [
+                    {
+                        model: Job,
+                        as: "job",
+                        attributes: [
+                            "id",
+                            "title",
+                            "location",
+                            "jobType",
+                            "workMode",
+                            "status",
+                        ],
+                        required: false,
+                    },
+                ],
+
+                order: [
+                    ["createdAt", "DESC"],
+                ],
+
+                limit,
+                offset,
+            });
+
+        // 6. Calculate total pages
+        const totalPages = Math.ceil(count / limit);
+
+        // 7. Return response
+        return res.status(200).json({
+            success: true,
+            message: "Shorts fetched successfully",
+            data: {
+                shorts,
+                pagination: {
+                    currentPage: page,
+                    limit,
+                    totalShorts: count,
+                    totalPages,
+                    hasNextPage: page < totalPages,
+                    hasPreviousPage: page > 1,
+                },
+            },
+        });
+    }
+);
+
+
+export const getShortById = asyncHandler(
+    async (req, res) => {
+        // 1. Get Short ID from route parameters
+        const { shortId } = req.params;
+
+        // 2. Validate Short ID
+        const id = Number(shortId);
+
+        if (
+            !Number.isInteger(id) ||
+            id <= 0
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid Short ID",
+            });
+        }
+
+        // 3. Find the logged-in recruiter's profile
+        const recruiterProfile =
+            await RecruiterProfile.findOne({
+                where: {
+                    userId: req.user.id,
+                },
+            });
+
+        if (!recruiterProfile) {
+            return res.status(404).json({
+                success: false,
+                message: "Recruiter profile not found",
+            });
+        }
+
+        // 4. Find Short belonging to this recruiter
+        const short = await Short.findOne({
+            where: {
+                id,
+                recruiterId: recruiterProfile.id,
+            },
+
+            // 5. Include associated Job details
+            include: [
+                {
+                    model: Job,
+                    as: "job",
+                    attributes: [
+                        "id",
+                        "title",
+                        "location",
+                        "jobType",
+                        "workMode",
+                        "status",
+                    ],
+                    required: false,
+                },
+            ],
+        });
+
+        // 6. Check whether Short exists
+        if (!short) {
+            return res.status(404).json({
+                success: false,
+                message: "Short not found",
+            });
+        }
+
+        // 7. Return Short details
+        return res.status(200).json({
+            success: true,
+            message: "Short fetched successfully",
+            data: {
+                short,
+            },
+        });
+    }
+);
+
+
+
+export const updateShort = asyncHandler(
+    async (req, res) => {
+        // 1. Get Short ID
+        const id = Number(req.params.shortId);
+
+        if (!Number.isInteger(id) || id <= 0) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid Short ID",
+            });
+        }
+
+        const { caption, jobId } = req.body;
+
+        // 2. Check whether at least one field is provided
+        if (
+            caption === undefined &&
+            jobId === undefined
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Please provide caption or jobId to update",
+            });
+        }
+
+        // 3. Validate caption
+        if (
+            caption !== undefined &&
+            caption !== null &&
+            typeof caption !== "string"
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Caption must be a string or null",
+            });
+        }
+
+        if (
+            typeof caption === "string" &&
+            caption.length > 2000
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Caption cannot exceed 2000 characters",
+            });
+        }
+
+        // 4. Find recruiter profile
+        const recruiterProfile =
+            await RecruiterProfile.findOne({
+                where: {
+                    userId: req.user.id,
+                },
+            });
+
+        if (!recruiterProfile) {
+            return res.status(404).json({
+                success: false,
+                message: "Recruiter profile not found",
+            });
+        }
+
+        // 5. Find Short belonging to this recruiter
+        const short = await Short.findOne({
+            where: {
+                id,
+                recruiterId: recruiterProfile.id,
+            },
+        });
+
+        if (!short) {
+            return res.status(404).json({
+                success: false,
+                message: "Short not found",
+            });
+        }
+
+        // 6. Validate optional job association
+        if (jobId !== undefined && jobId !== null) {
+            const validJobId = Number(jobId);
+
+            if (
+                !Number.isInteger(validJobId) ||
+                validJobId <= 0
+            ) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Invalid Job ID",
+                });
+            }
+
+            const job = await Job.findOne({
+                where: {
+                    id: validJobId,
+                    recruiterId: recruiterProfile.id,
+                },
+            });
+
+            if (!job) {
+                return res.status(404).json({
+                    success: false,
+                    message: "Job not found or does not belong to you",
+                });
+            }
+
+            short.jobId = validJobId;
+        } else if (jobId === null) {
+            // Remove associated job
+            short.jobId = null;
+        }
+
+        // 7. Update caption if provided
+        if (caption !== undefined) {
+            short.caption = caption;
+        }
+
+        // 8. Save changes
+        await short.save();
+
+        // 9. Fetch updated Short with Job details
+        const updatedShort = await Short.findOne({
+            where: {
+                id: short.id,
+                recruiterId: recruiterProfile.id,
+            },
+            include: [
+                {
+                    model: Job,
+                    as: "job",
+                    attributes: [
+                        "id",
+                        "title",
+                        "location",
+                        "jobType",
+                        "workMode",
+                        "status",
+                    ],
+                    required: false,
+                },
+            ],
+        });
+
+        return res.status(200).json({
+            success: true,
+            message: "Short updated successfully",
+            data: {
+                short: updatedShort,
+            },
+        });
+    }
+);
+
+
+export const deleteShort = asyncHandler(
+    async (req, res) => {
+        // 1. Get Short ID
+        const id = Number(req.params.shortId);
+
+        if (!Number.isInteger(id) || id <= 0) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid Short ID",
+            });
+        }
+
+        // 2. Find recruiter profile
+        const recruiterProfile =
+            await RecruiterProfile.findOne({
+                where: {
+                    userId: req.user.id,
+                },
+            });
+
+        if (!recruiterProfile) {
+            return res.status(404).json({
+                success: false,
+                message: "Recruiter profile not found",
+            });
+        }
+
+        // 3. Find Short belonging to this recruiter
+        const short = await Short.findOne({
+            where: {
+                id,
+                recruiterId: recruiterProfile.id,
+            },
+        });
+
+        if (!short) {
+            return res.status(404).json({
+                success: false,
+                message: "Short not found",
+            });
+        }
+
+        // 4. Delete video from Cloudinary
+        const cloudinaryResult = await deleteShortVideo(
+            short.videoPublicId
+        );
+
+        // 5. Check Cloudinary deletion result
+        if (
+            cloudinaryResult.result !== "ok" &&
+            cloudinaryResult.result !== "not found"
+        ) {
+            return res.status(502).json({
+                success: false,
+                message: "Unable to delete video from Cloudinary",
+            });
+        }
+
+        // 6. Delete Short record from MySQL
+        await short.destroy();
+
+        // 7. Send response
+        return res.status(200).json({
+            success: true,
+            message: "Short deleted successfully",
         });
     }
 );

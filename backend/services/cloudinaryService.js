@@ -39,3 +39,13 @@ export const getUploadedShortDetails = async (publicId) => {
 
     return video;
 };
+
+export const deleteShortVideo = async (publicId) => {
+    const result = await cloudinary.uploader.destroy(
+        publicId,
+        {
+            resource_type: "video",
+        }
+    );
+    return result;
+};
