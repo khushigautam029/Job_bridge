@@ -30,6 +30,7 @@ import Skill from "./Skill.js";
 import User from "./User.js";
 import UserPreference from "./UserPreference.js";
 
+
 // User Profile
 User.hasOne(CandidateProfile, {
     foreignKey: "userId",

@@ -5,6 +5,7 @@ import {
     completeShortUpload,
     deleteShort,
     generateUploadSignature,
+    getCandidateShortsFeed,
     getMyShorts,
     getShortById,
     updateShort,
@@ -15,6 +16,7 @@ import roleMiddleware from "../middleware/roleMiddleware.js";
 
 const router = express.Router();
 
+// Recruiter upload routes
 router.post(
     "/upload-signature",
     authMiddleware,
@@ -29,6 +31,7 @@ router.post(
     completeShortUpload
 );
 
+// Recruiter shorts
 router.get(
     "/my-shorts",
     authMiddleware,
@@ -36,6 +39,15 @@ router.get(
     getMyShorts
 );
 
+// Candidate shorts feed
+router.get(
+    "/feed",
+    authMiddleware,
+    roleMiddleware("CANDIDATE"),
+    getCandidateShortsFeed
+);
+
+// Dynamic routes must come after static routes
 router.get(
     "/:shortId",
     authMiddleware,

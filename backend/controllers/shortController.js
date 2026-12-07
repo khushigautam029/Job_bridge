@@ -3,9 +3,11 @@ import generateShortUploadSignature, {
     getUploadedShortDetails,
 } from "../services/cloudinaryService.js";
 
+import Company from "../models/Company.js";
 import Job from "../models/Job.js";
 import RecruiterProfile from "../models/RecruiterProfile.js";
 import Short from "../models/Short.js";
+import User from "../models/User.js";
 import asyncHandler from "../utils/asyncHandler.js";
 
 export const generateUploadSignature = asyncHandler(
@@ -572,3 +574,114 @@ export const deleteShort = asyncHandler(
         });
     }
 );
+
+
+export const getCandidateShortsFeed = asyncHandler(async (req, res) => {
+    // 1. Get pagination values
+    const page = Number(req.query.page) || 1;
+    const limit = Number(req.query.limit) || 10;
+
+    // 2. Validate pagination
+    if (
+        !Number.isInteger(page) ||
+        page < 1 ||
+        !Number.isInteger(limit) ||
+        limit < 1 ||
+        limit > 50
+    ) {
+        return res.status(400).json({
+            success: false,
+            message: "Invalid pagination values",
+        });
+    }
+
+    const offset = (page - 1) * limit;
+
+    // 3. Fetch published Shorts
+    const { count, rows: shorts } = await Short.findAndCountAll({
+        where: {
+            status: "PUBLISHED",
+        },
+
+        // 4. Include recruiter and company information
+        include: [
+            {
+                model: RecruiterProfile,
+                as: "recruiter",
+                attributes: ["id", "designation"],
+
+                required: true,
+
+                include: [
+                    {
+                        model: User,
+                        as: "user",
+                        attributes: ["id", "name"],
+                        where: {
+                            isActive: true,
+                        },
+                        required: true,
+                    },
+                    {
+                        model: Company,
+                        as: "company",
+                        attributes: [
+                            "id",
+                            "name",
+                            "logo",
+                            "website",
+                            "location",
+                        ],
+                        required: false,
+                    },
+                ],
+            },
+
+            // 5. Include associated job information
+            {
+                model: Job,
+                as: "job",
+                attributes: [
+                    "id",
+                    "title",
+                    "location",
+                    "jobType",
+                    "workMode",
+                    "status",
+                ],
+                required: false,
+            },
+        ],
+
+        // 6. Latest Shorts first
+        order: [
+            ["createdAt", "DESC"],
+            ["id", "DESC"],
+        ],
+
+        limit,
+        offset,
+        distinct: true,
+    });
+
+    // 7. Pagination details
+    const totalPages = Math.ceil(count / limit);
+
+    return res.status(200).json({
+        success: true,
+        message: "Shorts feed fetched successfully",
+
+        data: {
+            shorts,
+
+            pagination: {
+                currentPage: page,
+                limit,
+                totalShorts: count,
+                totalPages,
+                hasNextPage: page < totalPages,
+                hasPreviousPage: page > 1,
+            },
+        },
+    });
+});

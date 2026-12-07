@@ -2,6 +2,9 @@ import { MESSAGES, STATUS_CODES } from "../utils/setConstants.js";
 
 const authorizeRoles = (...allowedRoles) => {
     return (req, res, next) => {
+        console.log("Authenticated user:", req.user);
+console.log("User role:", req.user?.role);
+console.log("Allowed roles:", allowedRoles);
         if (!req.user) {
             return res.status(
                 STATUS_CODES.UNAUTHORIZED
