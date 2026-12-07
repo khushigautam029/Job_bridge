@@ -8,6 +8,8 @@ import {
     getCandidateShortsFeed,
     getMyShorts,
     getShortById,
+    likeShort,
+    unlikeShort,
     updateShort,
 } from "../controllers/shortController.js";
 
@@ -67,6 +69,21 @@ router.delete(
     authMiddleware,
     roleMiddleware("RECRUITER"),
     deleteShort
+);
+
+// Candidate like/unlike short
+router.put(
+    "/:shortId/like",
+    authMiddleware,
+    roleMiddleware("CANDIDATE"),
+    likeShort
+);
+
+router.delete(
+    "/:shortId/like",
+    authMiddleware,
+    roleMiddleware("CANDIDATE"),
+    unlikeShort
 );
 
 export default router;

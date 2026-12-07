@@ -1,13 +1,16 @@
-import generateShortUploadSignature, {
-    deleteShortVideo,
-    getUploadedShortDetails,
-} from "../services/cloudinaryService.js";
-
 import Company from "../models/Company.js";
+import {
+    CandidateProfile,
+    ShortLike,
+} from "../models/index.js";
 import Job from "../models/Job.js";
 import RecruiterProfile from "../models/RecruiterProfile.js";
 import Short from "../models/Short.js";
 import User from "../models/User.js";
+import generateShortUploadSignature, {
+    deleteShortVideo,
+    getUploadedShortDetails,
+} from "../services/cloudinaryService.js";
 import asyncHandler from "../utils/asyncHandler.js";
 
 export const generateUploadSignature = asyncHandler(
@@ -682,6 +685,130 @@ export const getCandidateShortsFeed = asyncHandler(async (req, res) => {
                 hasNextPage: page < totalPages,
                 hasPreviousPage: page > 1,
             },
+        },
+    });
+});
+
+export const likeShort = asyncHandler(async (req, res) => {
+    const { shortId } = req.params;
+
+    // 1. Find the candidate profile using the logged-in user's ID
+    const candidateProfile = await CandidateProfile.findOne({
+        where: {
+            userId: req.user.id,
+        },
+    });
+
+    if (!candidateProfile) {
+        return res.status(404).json({
+            success: false,
+            message: "Candidate profile not found",
+        });
+    }
+
+    // 2. Check whether the short exists and is published
+    const short = await Short.findOne({
+        where: {
+            id: shortId,
+            status: "PUBLISHED",
+        },
+    });
+
+    if (!short) {
+        return res.status(404).json({
+            success: false,
+            message: "Short not found",
+        });
+    }
+
+    // 3. Create a like if it does not already exist
+    const [like, created] = await ShortLike.findOrCreate({
+        where: {
+            shortId: short.id,
+            candidateId: candidateProfile.id,
+        },
+        defaults: {
+            shortId: short.id,
+            candidateId: candidateProfile.id,
+        },
+    });
+
+    // 4. Get the updated like count
+    const likeCount = await ShortLike.count({
+        where: {
+            shortId: short.id,
+        },
+    });
+
+    return res.status(200).json({
+        success: true,
+        message: created
+            ? "Short liked successfully"
+            : "You have already liked this short",
+        data: {
+            shortId: short.id,
+            liked: true,
+            likeCount,
+        },
+    });
+});
+
+
+
+export const unlikeShort = asyncHandler(async (req, res) => {
+    const { shortId } = req.params;
+
+    // 1. Find the candidate profile
+    const candidateProfile = await CandidateProfile.findOne({
+        where: {
+            userId: req.user.id,
+        },
+    });
+
+    if (!candidateProfile) {
+        return res.status(404).json({
+            success: false,
+            message: "Candidate profile not found",
+        });
+    }
+
+    // 2. Check whether the short exists
+    const short = await Short.findOne({
+        where: {
+            id: shortId,
+            status: "PUBLISHED",
+        },
+    });
+
+    if (!short) {
+        return res.status(404).json({
+            success: false,
+            message: "Short not found",
+        });
+    }
+
+    // 3. Remove the candidate's like
+    await ShortLike.destroy({
+        where: {
+            shortId: short.id,
+            candidateId: candidateProfile.id,
+        },
+    });
+
+    // 4. Get the updated like count
+    const likeCount = await ShortLike.count({
+        where: {
+            shortId: short.id,
+        },
+    });
+
+    return res.status(200).json({
+        success: true,
+        message: "Short unliked successfully",
+        data: {
+            shortId: short.id,
+            liked: false,
+            likeCount,
         },
     });
 });
