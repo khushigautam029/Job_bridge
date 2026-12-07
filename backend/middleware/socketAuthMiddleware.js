@@ -1,5 +1,6 @@
 import jwt from "jsonwebtoken";
 import User from "../models/User.js";
+
 const socketAuthMiddleware = async (socket, next) => {
     try {
         // Get JWT token from frontend socket connection

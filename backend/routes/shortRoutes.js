@@ -1,6 +1,11 @@
 
 import express from "express";
-import { generateUploadSignature } from "../controllers/shortController.js";
+
+import {
+    completeShortUpload,
+    generateUploadSignature,
+} from "../controllers/shortController.js";
+
 import authMiddleware from "../middleware/authMiddleware.js";
 import roleMiddleware from "../middleware/roleMiddleware.js";
 
@@ -11,6 +16,13 @@ router.post(
     authMiddleware,
     roleMiddleware("RECRUITER"),
     generateUploadSignature
+);
+
+router.post(
+    "/complete-upload",
+    authMiddleware,
+    roleMiddleware("RECRUITER"),
+    completeShortUpload
 );
 
 export default router;

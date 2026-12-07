@@ -26,3 +26,16 @@ const generateShortUploadSignature = (userId) => {
 };
 
 export default generateShortUploadSignature;
+
+
+export const getUploadedShortDetails = async (publicId) => {
+    const video = await cloudinary.api.resource(
+        publicId,
+        {
+            resource_type: "video",
+            media_metadata: true,
+        }
+    );
+
+    return video;
+};
