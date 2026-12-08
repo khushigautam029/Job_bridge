@@ -15,6 +15,7 @@ import generateShortUploadSignature, {
     getUploadedShortDetails,
 } from "../services/cloudinaryService.js";
 import asyncHandler from "../utils/asyncHandler.js";
+import { STATUS_CODES } from "../utils/setConstants.js";
 
 const getShortCommentAuthorInclude = () => [
     {
@@ -280,7 +281,7 @@ export const generateUploadSignature = asyncHandler(
             req.user.id
         );
 
-        return res.status(200).json({
+        return res.status(STATUS_CODES.OK).json({
             success: true,
             message: "Upload signature generated successfully",
             data: uploadData,
@@ -460,7 +461,7 @@ export const completeShortUpload = asyncHandler(
             { recruiterId: recruiterProfile.id, candidateId: null }
         );
 
-        return res.status(201).json({
+        return res.status(STATUS_CODES.CREATED).json({
             success: true,
             message: "Short uploaded successfully",
             data: {
@@ -576,7 +577,7 @@ export const getMyShorts = asyncHandler(
         });
 
         // 7. Return response
-        return res.status(200).json({
+        return res.status(STATUS_CODES.OK).json({
             success: true,
             message: "Shorts fetched successfully",
             data: {
@@ -663,7 +664,7 @@ export const getShortById = asyncHandler(
         }
 
         // 7. Return Short details
-        return res.status(200).json({
+        return res.status(STATUS_CODES.OK).json({
             success: true,
             message: "Short fetched successfully",
             data: {
@@ -818,7 +819,7 @@ export const updateShort = asyncHandler(
             ],
         });
 
-        return res.status(200).json({
+        return res.status(STATUS_CODES.OK).json({
             success: true,
             message: "Short updated successfully",
             data: {
@@ -891,7 +892,7 @@ export const deleteShort = asyncHandler(
         await short.destroy();
 
         // 7. Send response
-        return res.status(200).json({
+        return res.status(STATUS_CODES.OK).json({
             success: true,
             message: "Short deleted successfully",
         });
@@ -1008,7 +1009,7 @@ export const getCandidateShortsFeed = asyncHandler(async (req, res) => {
     // 8. Pagination details
     const totalPages = Math.ceil(count / limit);
 
-    return res.status(200).json({
+    return res.status(STATUS_CODES.OK).json({
         success: true,
         message: "Shorts feed fetched successfully",
 
@@ -1082,7 +1083,7 @@ export const likeShort = asyncHandler(async (req, res) => {
         },
     });
 
-    return res.status(200).json({
+    return res.status(STATUS_CODES.OK).json({
         success: true,
         message: created
             ? "Short liked successfully"
@@ -1148,7 +1149,7 @@ export const unlikeShort = asyncHandler(async (req, res) => {
         },
     });
 
-    return res.status(200).json({
+    return res.status(STATUS_CODES.OK).json({
         success: true,
         message: "Short unliked successfully",
         data: {
@@ -1228,7 +1229,7 @@ export const addShortComment = asyncHandler(async (req, res) => {
         actor
     );
 
-    return res.status(201).json({
+    return res.status(STATUS_CODES.CREATED).json({
         success: true,
         message: parentCommentId ? "Reply added successfully" : "Comment added successfully",
         data: { comment: commentWithEngagement },
@@ -1288,7 +1289,7 @@ export const getShortComments = asyncHandler(async (req, res) => {
     const totalPages = Math.ceil(count / limit);
     const commentsWithEngagement = await addCommentEngagementData(comments, actor);
 
-    return res.status(200).json({
+    return res.status(STATUS_CODES.OK).json({
         success: true,
         message: "Comments fetched successfully",
         data: {
@@ -1342,7 +1343,7 @@ export const likeShortComment = asyncHandler(async (req, res) => {
         defaults: { commentId, ...actor },
     });
     const likeCount = await ShortCommentLike.count({ where: { commentId } });
-    return res.status(200).json({
+    return res.status(STATUS_CODES.OK).json({
         success: true,
         message: "Comment liked successfully",
         data: { commentId, liked: true, likeCount },
@@ -1382,7 +1383,7 @@ export const unlikeShortComment = asyncHandler(async (req, res) => {
 
     await ShortCommentLike.destroy({ where: { commentId, ...actor } });
     const likeCount = await ShortCommentLike.count({ where: { commentId } });
-    return res.status(200).json({
+    return res.status(STATUS_CODES.OK).json({
         success: true,
         message: "Comment unliked successfully",
         data: { commentId, liked: false, likeCount },
@@ -1434,7 +1435,7 @@ export const updateShortComment = asyncHandler(async (req, res) => {
         actor
     );
 
-    return res.status(200).json({
+    return res.status(STATUS_CODES.OK).json({
         success: true,
         message: "Comment updated successfully",
         data: { comment: commentWithEngagement },
@@ -1468,7 +1469,7 @@ export const deleteShortComment = asyncHandler(async (req, res) => {
     }
 
     await existingComment.destroy();
-    return res.status(200).json({
+    return res.status(STATUS_CODES.OK).json({
         success: true,
         message: "Comment deleted successfully",
     });

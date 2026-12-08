@@ -23,6 +23,7 @@ import {
     isConversationParticipant,
 } from "../utils/chatAccess.js";
 import { chatUploadDirectory, resolveChatAttachmentPath } from "../utils/chatStorage.js";
+import { STATUS_CODES } from "../utils/setConstants.js";
 
 const applicationIncludes = ({ recruiterId } = {}) => [
     { model: CandidateProfile, as: "candidate", include: [{ model: User, as: "user", attributes: ["id", "name"] }] },
@@ -146,7 +147,7 @@ export const createConversation = async (req, res, next) => {
         if (application.chatConversation) {
             const status = application.chatConversation.status;
             if (status === "DECLINED") return res.status(409).json({ success: false, message: "This chat request was declined" });
-            return res.status(200).json({ success: true, conversation: application.chatConversation });
+            return res.status(STATUS_CODES.OK).json({ success: true, conversation: application.chatConversation });
         }
 
         const conversation = await ChatConversation.create({ applicationId, status: "PENDING" });
@@ -158,7 +159,7 @@ export const createConversation = async (req, res, next) => {
             applicationId: application.id,
             candidateId: req.user.id,
         });
-        return res.status(201).json({ success: true, conversation });
+        return res.status(STATUS_CODES.CREATED).json({ success: true, conversation });
     } catch (error) {
         if (error.name === "SequelizeUniqueConstraintError") {
             return res.status(409).json({ success: false, message: "A chat request already exists for this application" });
@@ -266,7 +267,7 @@ export const sendMessage = async (req, res, next) => {
                 ? context.participants.recruiterUserId : context.participants.candidateUserId;
             io?.to(`user_${receiverUserId}`).emit("chat:new_message", chatMessage);
         }
-        return res.status(201).json({ success: true, chatMessage });
+        return res.status(STATUS_CODES.CREATED).json({ success: true, chatMessage });
     } catch (error) { next(error); }
 };
 
