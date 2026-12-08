@@ -21,6 +21,7 @@ import {
     getCandidateShortsFeed,
     getMyShorts,
     getShortComments,
+    getShortCommentReplies,
     getShortUploadSignature,
     likeShort as likeShortRequest,
     likeShortComment as likeShortCommentRequest,
@@ -52,6 +53,29 @@ const formatTimeAgo = (date) => {
     return days < 7 ? `${days}d ago` : new Date(date).toLocaleDateString();
 };
 
+const readVideoDuration = (file) => new Promise((resolve, reject) => {
+    const source = URL.createObjectURL(file);
+    const video = document.createElement("video");
+    const cleanup = () => {
+        URL.revokeObjectURL(source);
+        video.removeAttribute("src");
+        video.onloadedmetadata = null;
+        video.onerror = null;
+    };
+
+    video.preload = "metadata";
+    video.onloadedmetadata = () => {
+        const duration = video.duration;
+        cleanup();
+        resolve(duration);
+    };
+    video.onerror = () => {
+        cleanup();
+        reject(new Error("Unable to read this video's duration. Choose another MP4 file."));
+    };
+    video.src = source;
+});
+
 const normalizeComment = (comment, own = false) => {
     const author =
         comment.candidate?.user?.name ||
@@ -59,17 +83,32 @@ const normalizeComment = (comment, own = false) => {
         comment.recruiter?.user?.name ||
         comment.author ||
         "User";
+    const replyTo = comment.parentComment;
+    const replyToAuthor =
+        replyTo?.candidate?.user?.name ||
+        replyTo?.recruiter?.company?.name ||
+        replyTo?.recruiter?.user?.name ||
+        "";
     return {
         id: String(comment.id),
         author,
         initials: getInitials(author),
         text: comment.comment || comment.text || "",
+        createdAt: comment.createdAt,
         parentCommentId: comment.parentCommentId
             ? String(comment.parentCommentId)
             : null,
+        threadRootId: comment.threadRootId
+            ? String(comment.threadRootId)
+            : null,
+        replyToAuthor,
         own: Boolean(comment.isOwn || own),
         likeCount: Number(comment.likeCount) || 0,
         isLiked: Boolean(comment.isLiked),
+        replyCount: Number(comment.replyCount) || 0,
+        repliesLoaded: Boolean(
+            comment.repliesLoaded ?? Array.isArray(comment.replies)
+        ),
         replies: (comment.replies || []).map((reply) => normalizeComment(reply)),
     };
 };
@@ -194,6 +233,8 @@ const Shorts = ({ role }) => {
     const [pendingCommentLikes, setPendingCommentLikes] = useState(() => new Set());
     const [loadingCommentPages, setLoadingCommentPages] = useState(() => new Set());
     const [commentPages, setCommentPages] = useState({});
+    const [loadingReplyPages, setLoadingReplyPages] = useState(() => new Set());
+    const [replyPages, setReplyPages] = useState({});
     const [savingComment, setSavingComment] = useState(false);
     const [commentDrafts, setCommentDrafts] = useState({});
     const [editingComment, setEditingComment] = useState(null);
@@ -232,6 +273,7 @@ const Shorts = ({ role }) => {
                 setShorts(result.shorts.map((short) => normalizeShort(short, user)));
                 setPagination(result.pagination);
                 setCommentPages({});
+                setReplyPages({});
             } catch (error) {
                 if (!isCurrent || controller.signal.aborted) return;
                 setLoadError(getErrorMessage(error, "Unable to load shorts."));
@@ -264,13 +306,14 @@ const Shorts = ({ role }) => {
                     ? {
                         ...short,
                         comments: normalizedComment.parentCommentId
-                            ? short.comments.map((root) =>
-                                root.id === normalizedComment.parentCommentId
-                                    ? {
-                                        ...root,
-                                        replies: [...root.replies, normalizedComment],
-                                    }
-                                    : root
+                            ? updateCommentTree(
+                                short.comments,
+                                normalizedComment.parentCommentId,
+                                (parent) => ({
+                                    ...parent,
+                                    replies: [...parent.replies, normalizedComment],
+                                    replyCount: parent.replyCount + 1,
+                                })
                             )
                             : [normalizedComment, ...short.comments],
                         commentCount: short.commentCount + 1,
@@ -307,7 +350,13 @@ const Shorts = ({ role }) => {
             setShorts((current) => current.map((short) => short.id === shortId
                 ? {
                     ...short,
-                    comments: updateCommentTree(short.comments, commentId, () => normalizedComment),
+                    comments: updateCommentTree(short.comments, commentId, (existing) => ({
+                        ...existing,
+                        ...normalizedComment,
+                        replies: existing.replies,
+                        replyCount: existing.replyCount,
+                        repliesLoaded: existing.repliesLoaded,
+                    })),
                 }
                 : short
             ));
@@ -427,6 +476,55 @@ const Shorts = ({ role }) => {
         }
     };
 
+    const loadMoreReplies = async (short, comment) => {
+        if (loadingReplyPages.has(comment.id)) return;
+        const currentPage = replyPages[comment.id] ??
+            (comment.repliesLoaded ? 1 : 0);
+        const page = currentPage + 1;
+        setLoadingReplyPages((current) => new Set(current).add(comment.id));
+        try {
+            const result = await getShortCommentReplies(short.id, comment.id, {
+                page,
+                limit: 3,
+            });
+            const loadedReplies = result.replies.map((reply) => normalizeComment(reply));
+            setShorts((current) => current.map((item) => item.id === short.id
+                ? {
+                    ...item,
+                    comments: updateCommentTree(item.comments, comment.id, (parent) => {
+                        const repliesById = new Map(
+                            [...parent.replies, ...loadedReplies].map((reply) => [
+                                reply.id,
+                                reply,
+                            ])
+                        );
+                        const replies = [...repliesById.values()].sort(
+                            (left, right) =>
+                                new Date(left.createdAt).getTime() -
+                                new Date(right.createdAt).getTime()
+                        );
+                        return {
+                            ...parent,
+                            replies,
+                            repliesLoaded: true,
+                            replyCount: result.pagination.totalReplies,
+                        };
+                    }),
+                }
+                : item
+            ));
+            setReplyPages((current) => ({ ...current, [comment.id]: page }));
+        } catch (error) {
+            toast.error(getErrorMessage(error, "Unable to load more replies."));
+        } finally {
+            setLoadingReplyPages((current) => {
+                const next = new Set(current);
+                next.delete(comment.id);
+                return next;
+            });
+        }
+    };
+
     const addShort = async (event) => {
         event.preventDefault();
         if (!caption.trim()) {
@@ -442,6 +540,14 @@ const Shorts = ({ role }) => {
         setUploadProgress(0);
         setFormError("");
         try {
+            if (videoFile) {
+                const duration = await readVideoDuration(videoFile);
+                if (!Number.isFinite(duration) || duration < 1 || duration > 60) {
+                    setFormError("Video duration must be between 1 and 60 seconds.");
+                    return;
+                }
+            }
+
             let uploadedAsset = pendingUploadRef.current;
             if (!uploadedAsset) {
                 const signature = await getShortUploadSignature();
@@ -487,6 +593,9 @@ const Shorts = ({ role }) => {
             setCaption("");
             setComposerOpen(false);
         } catch (error) {
+            if (error?.response?.data?.data?.uploadRemoved) {
+                pendingUploadRef.current = null;
+            }
             const message = getErrorMessage(error, "Unable to publish your short.");
             setFormError(message);
             toast.error(message);
@@ -637,7 +746,14 @@ const Shorts = ({ role }) => {
                                 </button>
                             </div>
                         ) : (
-                            <p className="mt-0.5 break-words text-sm leading-5 text-slate-600">{comment.text}</p>
+                            <>
+                                {comment.replyToAuthor && (
+                                    <p className="mt-1 text-[11px] text-slate-400">
+                                        Replying to <span className="font-semibold text-indigo-500">{comment.replyToAuthor}</span>
+                                    </p>
+                                )}
+                                <p className="mt-0.5 break-words text-sm leading-5 text-slate-600">{comment.text}</p>
+                            </>
                         )}
                         <div className="mt-1 flex items-center gap-4">
                             <button
@@ -691,6 +807,22 @@ const Shorts = ({ role }) => {
                         )}
                     </div>
                 </div>
+                {comment.replyCount > comment.replies.length && (
+                    <div className="ml-12 mt-1">
+                        <button
+                            type="button"
+                            onClick={() => loadMoreReplies(short, comment)}
+                            disabled={loadingReplyPages.has(comment.id)}
+                            className="text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 disabled:opacity-50"
+                        >
+                            {loadingReplyPages.has(comment.id)
+                                ? "Loading replies..."
+                                : comment.replies.length > 0
+                                    ? `View ${comment.replyCount - comment.replies.length} more replies`
+                                    : `View ${comment.replyCount} replies`}
+                        </button>
+                    </div>
+                )}
                 {comment.replies.length > 0 && (
                     <div className="ml-4 mt-2 space-y-3 border-l border-slate-200 pl-4">
                         {comment.replies.map((reply) => renderComment(reply, short, depth + 1))}

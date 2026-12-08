@@ -56,6 +56,13 @@ const getShortCommentAuthorInclude = () => [
     },
 ];
 
+const getShortCommentParentInclude = () => ({
+    model: ShortComment,
+    as: "parentComment",
+    attributes: ["id", "candidateId", "recruiterId"],
+    include: getShortCommentAuthorInclude(),
+});
+
 const getShortCommentRepliesInclude = () => ({
     model: ShortComment,
     as: "replies",
@@ -65,12 +72,17 @@ const getShortCommentRepliesInclude = () => ({
         "candidateId",
         "recruiterId",
         "parentCommentId",
+        "threadRootId",
         "comment",
         "createdAt",
     ],
     separate: true,
     order: [["createdAt", "ASC"], ["id", "ASC"]],
-    include: getShortCommentAuthorInclude(),
+    limit: 3,
+    include: [
+        ...getShortCommentAuthorInclude(),
+        getShortCommentParentInclude(),
+    ],
 });
 
 const getShortCommentInclude = () => ({
@@ -82,6 +94,7 @@ const getShortCommentInclude = () => ({
         "candidateId",
         "recruiterId",
         "parentCommentId",
+        "threadRootId",
         "comment",
         "createdAt",
     ],
@@ -129,6 +142,7 @@ const addShortEngagementData = async (shorts, actor = null) => {
         candidateLikes,
         commentLikeCounts,
         actorCommentLikes,
+        commentReplyCounts,
     ] = await Promise.all([
         ShortLike.findAll({
             attributes: ["shortId", [fn("COUNT", col("id")), "count"]],
@@ -175,6 +189,17 @@ const addShortEngagementData = async (shorts, actor = null) => {
                 raw: true,
             })
             : Promise.resolve([]),
+        commentIds.length
+            ? ShortComment.findAll({
+                attributes: [
+                    "parentCommentId",
+                    [fn("COUNT", col("id")), "count"],
+                ],
+                where: { parentCommentId: { [Op.in]: commentIds } },
+                group: ["parentCommentId"],
+                raw: true,
+            })
+            : Promise.resolve([]),
     ]);
 
     const likeCountByShortId = new Map(
@@ -195,15 +220,23 @@ const addShortEngagementData = async (shorts, actor = null) => {
     const likedCommentIds = new Set(
         actorCommentLikes.map((like) => Number(like.commentId))
     );
+    const replyCountByParentId = new Map(
+        commentReplyCounts.map((item) => [
+            Number(item.parentCommentId),
+            Number(item.count),
+        ])
+    );
 
     const enrichComment = (comment) => ({
         ...comment,
+        repliesLoaded: Array.isArray(comment.replies),
         isOwn: Boolean(
             (actor?.candidateId && comment.candidateId === actor.candidateId) ||
             (actor?.recruiterId && comment.recruiterId === actor.recruiterId)
         ),
         likeCount: commentLikeCountById.get(comment.id) || 0,
         isLiked: likedCommentIds.has(comment.id),
+        replyCount: replyCountByParentId.get(comment.id) || 0,
         replies: (comment.replies || []).map(enrichComment),
     });
 
@@ -221,6 +254,58 @@ const addShortEngagementData = async (shorts, actor = null) => {
     });
 };
 
+const getShortUploadInclude = () => [
+    {
+        model: RecruiterProfile,
+        as: "recruiter",
+        attributes: ["id", "designation"],
+        include: [
+            {
+                model: User,
+                as: "user",
+                attributes: ["id", "name"],
+            },
+            {
+                model: Company,
+                as: "company",
+                attributes: ["id", "name", "logo"],
+                required: false,
+            },
+        ],
+    },
+    getShortCommentInclude(),
+];
+
+const getShortWithEngagement = async (shortId, recruiterId) => {
+    const short = await Short.findByPk(shortId, {
+        include: getShortUploadInclude(),
+    });
+    if (!short) return null;
+
+    const [shortWithEngagement] = await addShortEngagementData([short], {
+        recruiterId,
+        candidateId: null,
+    });
+    return shortWithEngagement;
+};
+
+const rejectUploadedShort = async (res, publicId, message) => {
+    const deletion = await deleteShortVideo(publicId);
+    if (deletion.result !== "ok" && deletion.result !== "not found") {
+        return res.status(STATUS_CODES.BAD_GATEWAY).json({
+            success: false,
+            message: "Invalid video could not be removed from Cloudinary",
+            data: { uploadRemoved: false },
+        });
+    }
+
+    return res.status(STATUS_CODES.BAD_REQUEST).json({
+        success: false,
+        message,
+        data: { uploadRemoved: true },
+    });
+};
+
 const addCommentEngagementData = async (comments, actor) => {
     if (comments.length === 0) return [];
 
@@ -228,7 +313,7 @@ const addCommentEngagementData = async (comments, actor) => {
         comment.id,
         ...(comment.replies || []).map((reply) => reply.id),
     ]);
-    const [likeCounts, actorLikes] = await Promise.all([
+    const [likeCounts, actorLikes, commentReplyCounts] = await Promise.all([
         ShortCommentLike.findAll({
             attributes: ["commentId", [fn("COUNT", col("id")), "count"]],
             where: { commentId: { [Op.in]: commentIds } },
@@ -245,24 +330,38 @@ const addCommentEngagementData = async (comments, actor) => {
             },
             raw: true,
         }),
+        ShortComment.findAll({
+            attributes: ["parentCommentId", [fn("COUNT", col("id")), "count"]],
+            where: { parentCommentId: { [Op.in]: commentIds } },
+            group: ["parentCommentId"],
+            raw: true,
+        }),
     ]);
 
     const counts = new Map(
         likeCounts.map((like) => [Number(like.commentId), Number(like.count)])
     );
     const likedIds = new Set(actorLikes.map((like) => Number(like.commentId)));
+    const replyCountByParentId = new Map(
+        commentReplyCounts.map((item) => [
+            Number(item.parentCommentId),
+            Number(item.count),
+        ])
+    );
     const enrichComment = (comment) => {
         const data = typeof comment.toJSON === "function"
             ? comment.toJSON()
             : comment;
         return {
             ...data,
+            repliesLoaded: Array.isArray(data.replies),
             isOwn: Boolean(
                 (actor.candidateId && data.candidateId === actor.candidateId) ||
                 (actor.recruiterId && data.recruiterId === actor.recruiterId)
             ),
             likeCount: counts.get(data.id) || 0,
             isLiked: likedIds.has(data.id),
+            replyCount: replyCountByParentId.get(data.id) || 0,
             replies: (data.replies || []).map(enrichComment),
         };
     };
@@ -330,6 +429,39 @@ export const completeShortUpload = asyncHandler(
             });
         }
 
+        const existingShort = await Short.findOne({
+            where: { videoPublicId: publicId },
+            attributes: ["id", "recruiterId", "status"],
+        });
+        if (existingShort) {
+            if (
+                existingShort.recruiterId !== recruiterProfile.id ||
+                existingShort.status !== "PUBLISHED"
+            ) {
+                return res.status(STATUS_CODES.CONFLICT).json({
+                    success: false,
+                    message: "This video has already been uploaded",
+                });
+            }
+
+            const shortWithEngagement = await getShortWithEngagement(
+                existingShort.id,
+                recruiterProfile.id
+            );
+            if (!shortWithEngagement) {
+                return res.status(STATUS_CODES.NOT_FOUND).json({
+                    success: false,
+                    message: "Short not found",
+                });
+            }
+
+            return res.status(STATUS_CODES.OK).json({
+                success: true,
+                message: "Short was already published",
+                data: { short: shortWithEngagement },
+            });
+        }
+
         // 3. Get actual video details from Cloudinary
         const video = await getUploadedShortDetails(
             publicId
@@ -354,18 +486,20 @@ export const completeShortUpload = asyncHandler(
 
         // 5. Verify resource type
         if (video.resource_type !== "video") {
-            return res.status(STATUS_CODES.BAD_REQUEST).json({
-                success: false,
-                message: "Uploaded file must be a video",
-            });
+            return rejectUploadedShort(
+                res,
+                video.public_id,
+                "Uploaded file must be a video"
+            );
         }
 
         // 6. Validate video format
         if (video.format !== "mp4") {
-            return res.status(STATUS_CODES.BAD_REQUEST).json({
-                success: false,
-                message: "Only MP4 videos are allowed",
-            });
+            return rejectUploadedShort(
+                res,
+                video.public_id,
+                "Only MP4 videos are allowed"
+            );
         }
 
         // 7. Validate duration (maximum 60 seconds)
@@ -376,37 +510,25 @@ export const completeShortUpload = asyncHandler(
             videoDuration < 1 ||
             videoDuration > 60
         ) {
-            return res.status(STATUS_CODES.BAD_REQUEST).json({
-                success: false,
-                message: "Video duration must be between 1 and 60 seconds",
-            });
+            return rejectUploadedShort(
+                res,
+                video.public_id,
+                "Video duration must be between 1 and 60 seconds"
+            );
         }
 
         // 8. Validate file size (maximum 100 MB)
         const maxFileSize = 100 * 1024 * 1024;
 
         if (!Number.isFinite(Number(video.bytes)) || Number(video.bytes) > maxFileSize) {
-            return res.status(STATUS_CODES.BAD_REQUEST).json({
-                success: false,
-                message: "Video size cannot exceed 100 MB",
-            });
+            return rejectUploadedShort(
+                res,
+                video.public_id,
+                "Video size cannot exceed 100 MB"
+            );
         }
 
-        // 9. Prevent duplicate video records
-        const existingShort = await Short.findOne({
-            where: {
-                videoPublicId: publicId,
-            },
-        });
-
-        if (existingShort) {
-            return res.status(STATUS_CODES.CONFLICT).json({
-                success: false,
-                message: "This video has already been uploaded",
-            });
-        }
-
-        // 10. Validate optional job association
+        // 9. Validate optional job association
         if (jobId !== undefined && jobId !== null) {
             const job = await Job.findOne({
                 where: {
@@ -423,7 +545,7 @@ export const completeShortUpload = asyncHandler(
             }
         }
 
-        // 11. Save Short in database
+        // 10. Save Short in database
         const short = await Short.create({
             recruiterId: recruiterProfile.id,
             jobId: jobId || null,
@@ -433,32 +555,9 @@ export const completeShortUpload = asyncHandler(
             duration: Math.round(videoDuration),
             status: "PUBLISHED",
         });
-        const publishedShort = await Short.findByPk(short.id, {
-            include: [
-                {
-                    model: RecruiterProfile,
-                    as: "recruiter",
-                    attributes: ["id", "designation"],
-                    include: [
-                        {
-                            model: User,
-                            as: "user",
-                            attributes: ["id", "name"],
-                        },
-                        {
-                            model: Company,
-                            as: "company",
-                            attributes: ["id", "name", "logo"],
-                            required: false,
-                        },
-                    ],
-                },
-                getShortCommentInclude(),
-            ],
-        });
-        const [shortWithEngagement] = await addShortEngagementData(
-            [publishedShort],
-            { recruiterId: recruiterProfile.id, candidateId: null }
+        const shortWithEngagement = await getShortWithEngagement(
+            short.id,
+            recruiterProfile.id
         );
 
         return res.status(STATUS_CODES.CREATED).json({
@@ -902,8 +1001,8 @@ export const deleteShort = asyncHandler(
 
 export const getCandidateShortsFeed = asyncHandler(async (req, res) => {
     // 1. Get pagination values
-    const page = Number(req.query.page) || 1;
-    const limit = Number(req.query.limit) || 10;
+    const page = req.query.page === undefined ? 1 : Number(req.query.page);
+    const limit = req.query.limit === undefined ? 10 : Number(req.query.limit);
 
     // 2. Validate pagination
     if (
@@ -1169,6 +1268,7 @@ export const addShortComment = asyncHandler(async (req, res) => {
         rawParentCommentId === undefined || rawParentCommentId === null
             ? null
             : parsePositiveId(rawParentCommentId);
+    let threadRootId = null;
     const actor = await getShortActor(req);
 
     if (!shortId || (rawParentCommentId != null && !parentCommentId)) {
@@ -1203,7 +1303,7 @@ export const addShortComment = asyncHandler(async (req, res) => {
     if (parentCommentId) {
         const parentComment = await ShortComment.findOne({
             where: { id: parentCommentId, shortId: short.id },
-            attributes: ["id", "parentCommentId"],
+            attributes: ["id", "parentCommentId", "threadRootId"],
         });
         if (!parentComment) {
             return res.status(STATUS_CODES.NOT_FOUND).json({
@@ -1211,7 +1311,10 @@ export const addShortComment = asyncHandler(async (req, res) => {
                 message: "Parent comment not found on this Short",
             });
         }
-        parentCommentId = parentComment.parentCommentId || parentComment.id;
+        threadRootId =
+            parentComment.threadRootId ||
+            parentComment.parentCommentId ||
+            parentComment.id;
     }
 
     const newComment = await ShortComment.create({
@@ -1219,10 +1322,14 @@ export const addShortComment = asyncHandler(async (req, res) => {
         candidateId: actor.candidateId,
         recruiterId: actor.recruiterId,
         parentCommentId,
+        threadRootId,
         comment: comment.trim(),
     });
     const savedComment = await ShortComment.findByPk(newComment.id, {
-        include: getShortCommentAuthorInclude(),
+        include: [
+            ...getShortCommentAuthorInclude(),
+            getShortCommentParentInclude(),
+        ],
     });
     const [commentWithEngagement] = await addCommentEngagementData(
         [savedComment],
@@ -1242,8 +1349,8 @@ export const getShortComments = asyncHandler(async (req, res) => {
         return res.status(STATUS_CODES.BAD_REQUEST).json({ success: false, message: "Invalid Short ID" });
     }
 
-    const page = Number(req.query.page) || 1;
-    const limit = Number(req.query.limit) || 20;
+    const page = req.query.page === undefined ? 1 : Number(req.query.page);
+    const limit = req.query.limit === undefined ? 20 : Number(req.query.limit);
     if (
         !Number.isInteger(page) ||
         page < 1 ||
@@ -1299,6 +1406,91 @@ export const getShortComments = asyncHandler(async (req, res) => {
                 limit,
                 totalComments,
                 totalRootComments: count,
+                totalPages,
+                hasNextPage: page < totalPages,
+                hasPreviousPage: page > 1,
+            },
+        },
+    });
+});
+
+export const getShortCommentReplies = asyncHandler(async (req, res) => {
+    const shortId = parsePositiveId(req.params.shortId);
+    const commentId = parsePositiveId(req.params.commentId);
+    const page = req.query.page === undefined ? 1 : Number(req.query.page);
+    const limit = req.query.limit === undefined ? 3 : Number(req.query.limit);
+
+    if (!shortId || !commentId) {
+        return res.status(STATUS_CODES.BAD_REQUEST).json({
+            success: false,
+            message: "Invalid Short or comment ID",
+        });
+    }
+    if (
+        !Number.isInteger(page) ||
+        page < 1 ||
+        !Number.isInteger(limit) ||
+        limit < 1 ||
+        limit > 50
+    ) {
+        return res.status(STATUS_CODES.BAD_REQUEST).json({
+            success: false,
+            message: "Invalid pagination values",
+        });
+    }
+
+    const actor = await getShortActor(req);
+    if (!actor) {
+        return res.status(STATUS_CODES.NOT_FOUND).json({
+            success: false,
+            message: `${req.user.role} profile not found`,
+        });
+    }
+
+    const short = await Short.findOne({
+        where: { id: shortId, status: "PUBLISHED" },
+        attributes: ["id"],
+    });
+    if (!short) {
+        return res.status(STATUS_CODES.NOT_FOUND).json({
+            success: false,
+            message: "Short not found",
+        });
+    }
+    const parentComment = await ShortComment.findOne({
+        where: { id: commentId, shortId: short.id },
+        attributes: ["id"],
+    });
+    if (!parentComment) {
+        return res.status(STATUS_CODES.NOT_FOUND).json({
+            success: false,
+            message: "Comment not found on this Short",
+        });
+    }
+
+    const { count, rows } = await ShortComment.findAndCountAll({
+        where: { shortId: short.id, parentCommentId: parentComment.id },
+        include: [
+            ...getShortCommentAuthorInclude(),
+            getShortCommentParentInclude(),
+        ],
+        order: [["createdAt", "ASC"], ["id", "ASC"]],
+        limit,
+        offset: (page - 1) * limit,
+        distinct: true,
+    });
+    const totalPages = Math.ceil(count / limit);
+    const replies = await addCommentEngagementData(rows, actor);
+
+    return res.status(STATUS_CODES.OK).json({
+        success: true,
+        message: "Replies fetched successfully",
+        data: {
+            replies,
+            pagination: {
+                currentPage: page,
+                limit,
+                totalReplies: count,
                 totalPages,
                 hasNextPage: page < totalPages,
                 hasPreviousPage: page > 1,
@@ -1428,7 +1620,10 @@ export const updateShortComment = asyncHandler(async (req, res) => {
     }
     await existingComment.update({ comment: comment.trim() });
     const updatedComment = await ShortComment.findByPk(commentId, {
-        include: getShortCommentAuthorInclude(),
+        include: [
+            ...getShortCommentAuthorInclude(),
+            getShortCommentParentInclude(),
+        ],
     });
     const [commentWithEngagement] = await addCommentEngagementData(
         [updatedComment],

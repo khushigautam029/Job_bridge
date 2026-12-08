@@ -11,6 +11,7 @@ import {
     getMyShorts,
     getShortById,
     getShortComments,
+    getShortCommentReplies,
     likeShort,
     likeShortComment,
     unlikeShort,
@@ -105,6 +106,13 @@ router.get(
     authMiddleware,
     roleMiddleware("CANDIDATE", "RECRUITER"),
     getShortComments
+);
+
+router.get(
+    "/:shortId/comments/:commentId/replies",
+    authMiddleware,
+    roleMiddleware("CANDIDATE", "RECRUITER"),
+    getShortCommentReplies
 );
 
 router.put(

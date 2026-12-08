@@ -35,6 +35,12 @@ const ShortComment = sequelize.define(
             field: "parent_comment_id",
         },
 
+        threadRootId: {
+            type: DataTypes.INTEGER,
+            allowNull: true,
+            field: "thread_root_id",
+        },
+
         comment: {
             type: DataTypes.TEXT,
             allowNull: false,

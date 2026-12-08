@@ -609,6 +609,11 @@ ShortComment.belongsTo(ShortComment, {
     as: "parentComment",
 });
 
+ShortComment.belongsTo(ShortComment, {
+    foreignKey: "threadRootId",
+    as: "threadRoot",
+});
+
 ShortComment.hasMany(ShortCommentLike, {
     foreignKey: "commentId",
     as: "commentLikes",

@@ -96,6 +96,18 @@ export const getShortComments = async (
     return getData(response);
 };
 
+export const getShortCommentReplies = async (
+    shortId,
+    commentId,
+    { page = 1, limit = 3, signal } = {}
+) => {
+    const response = await api.get(
+        `/shorts/${encodeURIComponent(shortId)}/comments/${encodeURIComponent(commentId)}/replies`,
+        { params: { page, limit }, signal }
+    );
+    return getData(response);
+};
+
 export const addShortComment = async (shortId, comment, parentCommentId = null) => {
     const response = await api.post(
         `/shorts/${encodeURIComponent(shortId)}/comments`,
