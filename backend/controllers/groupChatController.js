@@ -1,29 +1,29 @@
 import { Op } from "sequelize";
+import { getIOIfInitialized } from "../config/socket.js";
 import {
     Application, CandidateProfile, ChatConversation, ChatConversationMember,
     Interview, Job, RecruiterProfile, User,
 } from "../models/index.js";
-import { getIOIfInitialized } from "../config/socket.js";
-import { isEligibleForJobGroupChat } from "../utils/chatAccess.js";
-import { getConversationContext, isConversationParticipant } from "../utils/chatAccess.js";
+import { getConversationContext, isConversationParticipant, isEligibleForJobGroupChat } from "../utils/chatAccess.js";
+import { STATUS_CODES } from "../utils/setConstants.js";
 
 const jobIncludes = [{ model: RecruiterProfile, as: "recruiter", attributes: ["id", "userId"] }];
 
 export const getOrCreateJobGroupChat = async (req, res, next) => {
     try {
         if (req.user.role !== "RECRUITER") {
-            return res.status(403).json({ success: false, message: "Only recruiters can manage job group chats" });
+            return res.status(STATUS_CODES.FORBIDDEN).json({ success: false, message: "Only recruiters can manage job group chats" });
         }
         const job = await Job.findByPk(req.params.jobId, { include: jobIncludes });
-        if (!job) return res.status(404).json({ success: false, message: "Job not found" });
+        if (!job) return res.status(STATUS_CODES.NOT_FOUND).json({ success: false, message: "Job not found" });
         if (Number(job.recruiter?.userId) !== Number(req.user.id)) {
-            return res.status(403).json({ success: false, message: "You can only manage group chats for your own jobs" });
+            return res.status(STATUS_CODES.FORBIDDEN).json({ success: false, message: "You can only manage group chats for your own jobs" });
         }
 
         let conversation = await ChatConversation.findOne({ where: { type: "JOB_GROUP", jobId: job.id } });
         let created = false;
         if (!conversation) {
-            if (req.method !== "POST") return res.status(404).json({ success: false, message: "Job group chat not found" });
+            if (req.method !== "POST") return res.status(STATUS_CODES.NOT_FOUND).json({ success: false, message: "Job group chat not found" });
             try {
                 conversation = await ChatConversation.create({
                     type: "JOB_GROUP", jobId: job.id, applicationId: null,

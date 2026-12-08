@@ -107,7 +107,7 @@ export const getInbox = async (req, res, next) => {
         }
 
         if (req.user.role !== "RECRUITER") {
-            return res.status(403).json({ success: false, message: "Only candidates and recruiters can use messaging" });
+            return res.status(STATUS_CODES.FORBIDDEN).json({ success: false, message: "Only candidates and recruiters can use messaging" });
         }
         const recruiter = await RecruiterProfile.findOne({ where: { userId: req.user.id }, attributes: ["id"] });
         if (!recruiter) return res.json({ success: true, available: [], conversations: [], requests: [] });
@@ -133,20 +133,20 @@ export const getInbox = async (req, res, next) => {
 export const createConversation = async (req, res, next) => {
     try {
         const { applicationId } = req.body;
-        if (!applicationId) return res.status(400).json({ success: false, message: "Application ID is required" });
-        if (req.user.role !== "CANDIDATE") return res.status(403).json({ success: false, message: "Only candidates can request a chat" });
+        if (!applicationId) return res.status(STATUS_CODES.BAD_REQUEST).json({ success: false, message: "Application ID is required" });
+        if (req.user.role !== "CANDIDATE") return res.status(STATUS_CODES.FORBIDDEN).json({ success: false, message: "Only candidates can request a chat" });
 
         const application = await getApplicationContext(applicationId);
-        if (!application) return res.status(404).json({ success: false, message: "Application not found" });
+        if (!application) return res.status(STATUS_CODES.NOT_FOUND).json({ success: false, message: "Application not found" });
         if (Number(application.candidate?.user?.id) !== Number(req.user.id)) {
-            return res.status(403).json({ success: false, message: "You cannot request a chat for this application" });
+            return res.status(STATUS_CODES.FORBIDDEN).json({ success: false, message: "You cannot request a chat for this application" });
         }
         if (!canRequestChat(application)) {
-            return res.status(403).json({ success: false, message: "Chat requests are available only for shortlisted candidates or eligible completed interviews" });
+            return res.status(STATUS_CODES.FORBIDDEN).json({ success: false, message: "Chat requests are available only for shortlisted candidates or eligible completed interviews" });
         }
         if (application.chatConversation) {
             const status = application.chatConversation.status;
-            if (status === "DECLINED") return res.status(409).json({ success: false, message: "This chat request was declined" });
+            if (status === "DECLINED") return res.status(STATUS_CODES.CONFLICT).json({ success: false, message: "This chat request was declined" });
             return res.status(STATUS_CODES.OK).json({ success: true, conversation: application.chatConversation });
         }
 
@@ -162,7 +162,7 @@ export const createConversation = async (req, res, next) => {
         return res.status(STATUS_CODES.CREATED).json({ success: true, conversation });
     } catch (error) {
         if (error.name === "SequelizeUniqueConstraintError") {
-            return res.status(409).json({ success: false, message: "A chat request already exists for this application" });
+            return res.status(STATUS_CODES.CONFLICT).json({ success: false, message: "A chat request already exists for this application" });
         }
         next(error);
     }
@@ -171,11 +171,11 @@ export const createConversation = async (req, res, next) => {
 export const getConversationByApplication = async (req, res, next) => {
     try {
         const application = await getApplicationContext(req.params.applicationId);
-        if (!application) return res.status(404).json({ success: false, message: "Application not found" });
+        if (!application) return res.status(STATUS_CODES.NOT_FOUND).json({ success: false, message: "Application not found" });
         if (!isConversationParticipant(req.user.id, getApplicationParticipants(application))) {
-            return res.status(403).json({ success: false, message: "You are not allowed to access this conversation" });
+            return res.status(STATUS_CODES.FORBIDDEN).json({ success: false, message: "You are not allowed to access this conversation" });
         }
-        if (!application.chatConversation) return res.status(404).json({ success: false, message: "Chat conversation not found" });
+        if (!application.chatConversation) return res.status(STATUS_CODES.NOT_FOUND).json({ success: false, message: "Chat conversation not found" });
         return res.json({ success: true, conversation: application.chatConversation });
     } catch (error) { next(error); }
 };
@@ -183,15 +183,15 @@ export const getConversationByApplication = async (req, res, next) => {
 export const updateConversationStatus = async (req, res, next) => {
     try {
         const { status } = req.body;
-        if (!["ACCEPTED", "DECLINED"].includes(status)) return res.status(400).json({ success: false, message: "Invalid conversation status" });
+        if (!["ACCEPTED", "DECLINED"].includes(status)) return res.status(STATUS_CODES.BAD_REQUEST).json({ success: false, message: "Invalid conversation status" });
         const context = await findAuthorizedConversation(req.params.conversationId, req.user.id);
-        if (!context) return res.status(403).json({ success: false, message: "You are not allowed to update this conversation" });
-        if (context.conversation.type === "JOB_GROUP") return res.status(400).json({ success: false, message: "Job group chat status cannot be changed here" });
+        if (!context) return res.status(STATUS_CODES.FORBIDDEN).json({ success: false, message: "You are not allowed to update this conversation" });
+        if (context.conversation.type === "JOB_GROUP") return res.status(STATUS_CODES.BAD_REQUEST).json({ success: false, message: "Job group chat status cannot be changed here" });
         if (Number(req.user.id) !== Number(context.participants.recruiterUserId)) {
-            return res.status(403).json({ success: false, message: "Only the recruiter can approve or decline chat requests" });
+            return res.status(STATUS_CODES.FORBIDDEN).json({ success: false, message: "Only the recruiter can approve or decline chat requests" });
         }
-        if (context.conversation.status !== "PENDING") return res.status(409).json({ success: false, message: "This request has already been reviewed" });
-        if (!canRequestChat(context.application)) return res.status(403).json({ success: false, message: "This application is no longer eligible for chat" });
+        if (context.conversation.status !== "PENDING") return res.status(STATUS_CODES.CONFLICT).json({ success: false, message: "This request has already been reviewed" });
+        if (!canRequestChat(context.application)) return res.status(STATUS_CODES.FORBIDDEN).json({ success: false, message: "This application is no longer eligible for chat" });
         context.conversation.status = status;
         if (status === "ACCEPTED") context.conversation.approvedAt = new Date();
         await context.conversation.save();
@@ -211,7 +211,7 @@ export const updateConversationStatus = async (req, res, next) => {
 export const getConversationMessages = async (req, res, next) => {
     try {
         const context = await findAuthorizedConversation(req.params.conversationId, req.user.id);
-        if (!context) return res.status(403).json({ success: false, message: "You are not allowed to access these messages" });
+        if (!context) return res.status(STATUS_CODES.FORBIDDEN).json({ success: false, message: "You are not allowed to access these messages" });
         const messages = await ChatMessage.findAll({
             where: { conversationId: context.conversation.id },
             attributes: { exclude: ["attachmentPath"] },
@@ -225,12 +225,12 @@ export const getConversationMessages = async (req, res, next) => {
 export const sendMessage = async (req, res, next) => {
     try {
         const message = typeof req.body.message === "string" ? req.body.message.trim() : "";
-        if (!message && !req.file) return res.status(400).json({ success: false, message: "Write a message or attach a file" });
-        if (message.length > 5000) return res.status(400).json({ success: false, message: "Messages must be 5,000 characters or fewer" });
+        if (!message && !req.file) return res.status(STATUS_CODES.BAD_REQUEST).json({ success: false, message: "Write a message or attach a file" });
+        if (message.length > 5000) return res.status(STATUS_CODES.BAD_REQUEST).json({ success: false, message: "Messages must be 5,000 characters or fewer" });
         const context = await findAuthorizedConversation(req.params.conversationId, req.user.id);
-        if (!context) return res.status(403).json({ success: false, message: "You are not allowed to send messages in this conversation" });
-        if (context.conversation.status !== "ACCEPTED") return res.status(403).json({ success: false, message: "Messaging is available only after recruiter approval" });
-        if (context.application && ["REJECTED", "WITHDRAWN"].includes(context.application.status)) return res.status(403).json({ success: false, message: "Messaging is unavailable for this application" });
+        if (!context) return res.status(STATUS_CODES.FORBIDDEN).json({ success: false, message: "You are not allowed to send messages in this conversation" });
+        if (context.conversation.status !== "ACCEPTED") return res.status(STATUS_CODES.FORBIDDEN).json({ success: false, message: "Messaging is available only after recruiter approval" });
+        if (context.application && ["REJECTED", "WITHDRAWN"].includes(context.application.status)) return res.status(STATUS_CODES.FORBIDDEN).json({ success: false, message: "Messaging is unavailable for this application" });
 
         let storedAttachmentName = null;
         if (req.file) {
@@ -275,12 +275,12 @@ export const downloadChatAttachment = async (req, res, next) => {
     try {
         const message = await ChatMessage.findByPk(req.params.messageId);
         if (!message || !message.attachmentPath) {
-            return res.status(404).json({ success: false, message: "Attachment not found" });
+            return res.status(STATUS_CODES.NOT_FOUND).json({ success: false, message: "Attachment not found" });
         }
         const context = await findAuthorizedConversation(message.conversationId, req.user.id);
-        if (!context) return res.status(403).json({ success: false, message: "You are not allowed to access this attachment" });
+        if (!context) return res.status(STATUS_CODES.FORBIDDEN).json({ success: false, message: "You are not allowed to access this attachment" });
         const attachmentPath = resolveChatAttachmentPath(message.attachmentPath);
-        if (!attachmentPath) return res.status(404).json({ success: false, message: "Attachment not found" });
+        if (!attachmentPath) return res.status(STATUS_CODES.NOT_FOUND).json({ success: false, message: "Attachment not found" });
         res.setHeader("Content-Type", "application/octet-stream");
         res.setHeader("X-Content-Type-Options", "nosniff");
         const downloadName = path.basename((message.attachmentName || "chat-attachment").replace(/\\/g, "/")).replace(/[\r\n"]/g, "_");
@@ -293,8 +293,8 @@ export const downloadChatAttachment = async (req, res, next) => {
 export const markConversationRead = async (req, res, next) => {
     try {
         const context = await findAuthorizedConversation(req.params.conversationId, req.user.id);
-        if (!context) return res.status(403).json({ success: false, message: "You are not allowed to access these messages" });
-        if (context.conversation.status !== "ACCEPTED") return res.status(403).json({ success: false, message: "This conversation is not active" });
+        if (!context) return res.status(STATUS_CODES.FORBIDDEN).json({ success: false, message: "You are not allowed to access these messages" });
+        if (context.conversation.status !== "ACCEPTED") return res.status(STATUS_CODES.FORBIDDEN).json({ success: false, message: "This conversation is not active" });
         const readAt = new Date();
         const [updatedCount] = await ChatMessage.update(
             { isRead: true, readAt },

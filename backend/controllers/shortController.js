@@ -298,7 +298,7 @@ export const completeShortUpload = asyncHandler(
             !publicId ||
             typeof publicId !== "string"
         ) {
-            return res.status(400).json({
+            return res.status(STATUS_CODES.BAD_REQUEST).json({
                 success: false,
                 message: "Video public ID is required",
             });
@@ -309,7 +309,7 @@ export const completeShortUpload = asyncHandler(
             caption !== null &&
             (typeof caption !== "string" || caption.trim().length > 2000)
         ) {
-            return res.status(400).json({
+            return res.status(STATUS_CODES.BAD_REQUEST).json({
                 success: false,
                 message: "Caption must be a string of 2000 characters or fewer",
             });
@@ -324,7 +324,7 @@ export const completeShortUpload = asyncHandler(
             });
 
         if (!recruiterProfile) {
-            return res.status(404).json({
+            return res.status(STATUS_CODES.NOT_FOUND).json({
                 success: false,
                 message: "Recruiter profile not found",
             });
@@ -346,7 +346,7 @@ export const completeShortUpload = asyncHandler(
             );
 
         if (!belongsToRecruiter) {
-            return res.status(403).json({
+            return res.status(STATUS_CODES.FORBIDDEN).json({
                 success: false,
                 message: "You are not authorized to use this video",
             });
@@ -354,7 +354,7 @@ export const completeShortUpload = asyncHandler(
 
         // 5. Verify resource type
         if (video.resource_type !== "video") {
-            return res.status(400).json({
+            return res.status(STATUS_CODES.BAD_REQUEST).json({
                 success: false,
                 message: "Uploaded file must be a video",
             });
@@ -362,7 +362,7 @@ export const completeShortUpload = asyncHandler(
 
         // 6. Validate video format
         if (video.format !== "mp4") {
-            return res.status(400).json({
+            return res.status(STATUS_CODES.BAD_REQUEST).json({
                 success: false,
                 message: "Only MP4 videos are allowed",
             });
@@ -376,7 +376,7 @@ export const completeShortUpload = asyncHandler(
             videoDuration < 1 ||
             videoDuration > 60
         ) {
-            return res.status(400).json({
+            return res.status(STATUS_CODES.BAD_REQUEST).json({
                 success: false,
                 message: "Video duration must be between 1 and 60 seconds",
             });
@@ -386,7 +386,7 @@ export const completeShortUpload = asyncHandler(
         const maxFileSize = 100 * 1024 * 1024;
 
         if (!Number.isFinite(Number(video.bytes)) || Number(video.bytes) > maxFileSize) {
-            return res.status(400).json({
+            return res.status(STATUS_CODES.BAD_REQUEST).json({
                 success: false,
                 message: "Video size cannot exceed 100 MB",
             });
@@ -400,7 +400,7 @@ export const completeShortUpload = asyncHandler(
         });
 
         if (existingShort) {
-            return res.status(409).json({
+            return res.status(STATUS_CODES.CONFLICT).json({
                 success: false,
                 message: "This video has already been uploaded",
             });
@@ -416,7 +416,7 @@ export const completeShortUpload = asyncHandler(
             });
 
             if (!job) {
-                return res.status(404).json({
+                return res.status(STATUS_CODES.NOT_FOUND).json({
                     success: false,
                     message: "Job not found or does not belong to you",
                 });
@@ -493,7 +493,7 @@ export const getMyShorts = asyncHandler(
             limit < 1 ||
             limit > 50
         ) {
-            return res.status(400).json({
+            return res.status(STATUS_CODES.BAD_REQUEST).json({
                 success: false,
                 message: "Page must be positive and limit must be between 1 and 50",
             });
@@ -508,7 +508,7 @@ export const getMyShorts = asyncHandler(
             });
 
         if (!recruiterProfile) {
-            return res.status(404).json({
+            return res.status(STATUS_CODES.NOT_FOUND).json({
                 success: false,
                 message: "Recruiter profile not found",
             });
@@ -608,7 +608,7 @@ export const getShortById = asyncHandler(
             !Number.isInteger(id) ||
             id <= 0
         ) {
-            return res.status(400).json({
+            return res.status(STATUS_CODES.BAD_REQUEST).json({
                 success: false,
                 message: "Invalid Short ID",
             });
@@ -623,7 +623,7 @@ export const getShortById = asyncHandler(
             });
 
         if (!recruiterProfile) {
-            return res.status(404).json({
+            return res.status(STATUS_CODES.NOT_FOUND).json({
                 success: false,
                 message: "Recruiter profile not found",
             });
@@ -657,7 +657,7 @@ export const getShortById = asyncHandler(
 
         // 6. Check whether Short exists
         if (!short) {
-            return res.status(404).json({
+            return res.status(STATUS_CODES.NOT_FOUND).json({
                 success: false,
                 message: "Short not found",
             });
@@ -682,7 +682,7 @@ export const updateShort = asyncHandler(
         const id = Number(req.params.shortId);
 
         if (!Number.isInteger(id) || id <= 0) {
-            return res.status(400).json({
+            return res.status(STATUS_CODES.BAD_REQUEST).json({
                 success: false,
                 message: "Invalid Short ID",
             });
@@ -695,7 +695,7 @@ export const updateShort = asyncHandler(
             caption === undefined &&
             jobId === undefined
         ) {
-            return res.status(400).json({
+            return res.status(STATUS_CODES.BAD_REQUEST).json({
                 success: false,
                 message: "Please provide caption or jobId to update",
             });
@@ -707,7 +707,7 @@ export const updateShort = asyncHandler(
             caption !== null &&
             typeof caption !== "string"
         ) {
-            return res.status(400).json({
+            return res.status(STATUS_CODES.BAD_REQUEST).json({
                 success: false,
                 message: "Caption must be a string or null",
             });
@@ -717,7 +717,7 @@ export const updateShort = asyncHandler(
             typeof caption === "string" &&
             caption.length > 2000
         ) {
-            return res.status(400).json({
+            return res.status(STATUS_CODES.BAD_REQUEST).json({
                 success: false,
                 message: "Caption cannot exceed 2000 characters",
             });
@@ -732,7 +732,7 @@ export const updateShort = asyncHandler(
             });
 
         if (!recruiterProfile) {
-            return res.status(404).json({
+            return res.status(STATUS_CODES.NOT_FOUND).json({
                 success: false,
                 message: "Recruiter profile not found",
             });
@@ -747,7 +747,7 @@ export const updateShort = asyncHandler(
         });
 
         if (!short) {
-            return res.status(404).json({
+            return res.status(STATUS_CODES.NOT_FOUND).json({
                 success: false,
                 message: "Short not found",
             });
@@ -761,7 +761,7 @@ export const updateShort = asyncHandler(
                 !Number.isInteger(validJobId) ||
                 validJobId <= 0
             ) {
-                return res.status(400).json({
+                return res.status(STATUS_CODES.BAD_REQUEST).json({
                     success: false,
                     message: "Invalid Job ID",
                 });
@@ -775,7 +775,7 @@ export const updateShort = asyncHandler(
             });
 
             if (!job) {
-                return res.status(404).json({
+                return res.status(STATUS_CODES.NOT_FOUND).json({
                     success: false,
                     message: "Job not found or does not belong to you",
                 });
@@ -836,7 +836,7 @@ export const deleteShort = asyncHandler(
         const id = Number(req.params.shortId);
 
         if (!Number.isInteger(id) || id <= 0) {
-            return res.status(400).json({
+            return res.status(STATUS_CODES.BAD_REQUEST).json({
                 success: false,
                 message: "Invalid Short ID",
             });
@@ -851,7 +851,7 @@ export const deleteShort = asyncHandler(
             });
 
         if (!recruiterProfile) {
-            return res.status(404).json({
+            return res.status(STATUS_CODES.NOT_FOUND).json({
                 success: false,
                 message: "Recruiter profile not found",
             });
@@ -866,7 +866,7 @@ export const deleteShort = asyncHandler(
         });
 
         if (!short) {
-            return res.status(404).json({
+            return res.status(STATUS_CODES.NOT_FOUND).json({
                 success: false,
                 message: "Short not found",
             });
@@ -913,7 +913,7 @@ export const getCandidateShortsFeed = asyncHandler(async (req, res) => {
         limit < 1 ||
         limit > 50
     ) {
-        return res.status(400).json({
+        return res.status(STATUS_CODES.BAD_REQUEST).json({
             success: false,
             message: "Invalid pagination values",
         });
@@ -930,7 +930,7 @@ export const getCandidateShortsFeed = asyncHandler(async (req, res) => {
     });
 
     if (!candidateProfile) {
-        return res.status(404).json({
+        return res.status(STATUS_CODES.NOT_FOUND).json({
             success: false,
             message: "Candidate profile not found",
         });
@@ -1032,7 +1032,7 @@ export const likeShort = asyncHandler(async (req, res) => {
     const { shortId } = req.params;
     const id = parsePositiveId(shortId);
     if (!id) {
-        return res.status(400).json({ success: false, message: "Invalid Short ID" });
+        return res.status(STATUS_CODES.BAD_REQUEST).json({ success: false, message: "Invalid Short ID" });
     }
 
     // 1. Find the candidate profile using the logged-in user's ID
@@ -1043,7 +1043,7 @@ export const likeShort = asyncHandler(async (req, res) => {
     });
 
     if (!candidateProfile) {
-        return res.status(404).json({
+        return res.status(STATUS_CODES.NOT_FOUND).json({
             success: false,
             message: "Candidate profile not found",
         });
@@ -1058,7 +1058,7 @@ export const likeShort = asyncHandler(async (req, res) => {
     });
 
     if (!short) {
-        return res.status(404).json({
+        return res.status(STATUS_CODES.NOT_FOUND).json({
             success: false,
             message: "Short not found",
         });
@@ -1102,7 +1102,7 @@ export const unlikeShort = asyncHandler(async (req, res) => {
     const { shortId } = req.params;
     const id = parsePositiveId(shortId);
     if (!id) {
-        return res.status(400).json({ success: false, message: "Invalid Short ID" });
+        return res.status(STATUS_CODES.FORBIDDEN).json({ success: false, message: "Invalid Short ID" });
     }
 
     // 1. Find the candidate profile
@@ -1113,7 +1113,7 @@ export const unlikeShort = asyncHandler(async (req, res) => {
     });
 
     if (!candidateProfile) {
-        return res.status(404).json({
+        return res.status(STATUS_CODES.NOT_FOUND).json({
             success: false,
             message: "Candidate profile not found",
         });
@@ -1128,7 +1128,7 @@ export const unlikeShort = asyncHandler(async (req, res) => {
     });
 
     if (!short) {
-        return res.status(404).json({
+        return res.status(STATUS_CODES.NOT_FOUND).json({
             success: false,
             message: "Short not found",
         });
@@ -1172,22 +1172,22 @@ export const addShortComment = asyncHandler(async (req, res) => {
     const actor = await getShortActor(req);
 
     if (!shortId || (rawParentCommentId != null && !parentCommentId)) {
-        return res.status(400).json({
+        return res.status(STATUS_CODES.BAD_REQUEST).json({
             success: false,
             message: "Invalid Short or parent comment ID",
         });
     }
     if (!actor) {
-        return res.status(404).json({
+        return res.status(STATUS_CODES.NOT_FOUND).json({
             success: false,
             message: `${req.user.role} profile not found`,
         });
     }
     if (typeof comment !== "string" || !comment.trim()) {
-        return res.status(400).json({ success: false, message: "Comment cannot be empty" });
+        return res.status(STATUS_CODES.BAD_REQUEST).json({ success: false, message: "Comment cannot be empty" });
     }
     if (comment.trim().length > 2000) {
-        return res.status(400).json({
+        return res.status(STATUS_CODES.BAD_REQUEST).json({
             success: false,
             message: "Comment cannot exceed 2000 characters",
         });
@@ -1198,7 +1198,7 @@ export const addShortComment = asyncHandler(async (req, res) => {
         attributes: ["id"],
     });
     if (!short) {
-        return res.status(404).json({ success: false, message: "Short not found" });
+        return res.status(STATUS_CODES.NOT_FOUND).json({ success: false, message: "Short not found" });
     }
     if (parentCommentId) {
         const parentComment = await ShortComment.findOne({
@@ -1206,7 +1206,7 @@ export const addShortComment = asyncHandler(async (req, res) => {
             attributes: ["id", "parentCommentId"],
         });
         if (!parentComment) {
-            return res.status(404).json({
+            return res.status(STATUS_CODES.NOT_FOUND).json({
                 success: false,
                 message: "Parent comment not found on this Short",
             });
@@ -1239,7 +1239,7 @@ export const addShortComment = asyncHandler(async (req, res) => {
 export const getShortComments = asyncHandler(async (req, res) => {
     const shortId = parsePositiveId(req.params.shortId);
     if (!shortId) {
-        return res.status(400).json({ success: false, message: "Invalid Short ID" });
+        return res.status(STATUS_CODES.BAD_REQUEST).json({ success: false, message: "Invalid Short ID" });
     }
 
     const page = Number(req.query.page) || 1;
@@ -1251,7 +1251,7 @@ export const getShortComments = asyncHandler(async (req, res) => {
         limit < 1 ||
         limit > 50
     ) {
-        return res.status(400).json({
+        return res.status(STATUS_CODES.BAD_REQUEST).json({
             success: false,
             message: "Invalid pagination values",
         });
@@ -1259,7 +1259,7 @@ export const getShortComments = asyncHandler(async (req, res) => {
 
     const actor = await getShortActor(req);
     if (!actor) {
-        return res.status(404).json({
+        return res.status(STATUS_CODES.NOT_FOUND).json({
             success: false,
             message: `${req.user.role} profile not found`,
         });
@@ -1269,7 +1269,7 @@ export const getShortComments = asyncHandler(async (req, res) => {
         attributes: ["id"],
     });
     if (!short) {
-        return res.status(404).json({ success: false, message: "Short not found" });
+        return res.status(STATUS_CODES.NOT_FOUND).json({ success: false, message: "Short not found" });
     }
 
     const { count, rows: comments } = await ShortComment.findAndCountAll({
@@ -1312,13 +1312,13 @@ export const likeShortComment = asyncHandler(async (req, res) => {
     const commentId = parsePositiveId(req.params.commentId);
     const actor = await getShortActor(req);
     if (!shortId || !commentId) {
-        return res.status(400).json({
+        return res.status(STATUS_CODES.BAD_REQUEST).json({
             success: false,
             message: "Invalid Short or comment ID",
         });
     }
     if (!actor) {
-        return res.status(404).json({
+        return res.status(STATUS_CODES.NOT_FOUND).json({
             success: false,
             message: `${req.user.role} profile not found`,
         });
@@ -1335,7 +1335,7 @@ export const likeShortComment = asyncHandler(async (req, res) => {
         }],
     });
     if (!comment) {
-        return res.status(404).json({ success: false, message: "Comment not found" });
+        return res.status(STATUS_CODES.NOT_FOUND).json({ success: false, message: "Comment not found" });
     }
 
     await ShortCommentLike.findOrCreate({
@@ -1355,13 +1355,13 @@ export const unlikeShortComment = asyncHandler(async (req, res) => {
     const commentId = parsePositiveId(req.params.commentId);
     const actor = await getShortActor(req);
     if (!shortId || !commentId) {
-        return res.status(400).json({
+        return res.status(STATUS_CODES.BAD_REQUEST).json({
             success: false,
             message: "Invalid Short or comment ID",
         });
     }
     if (!actor) {
-        return res.status(404).json({
+        return res.status(STATUS_CODES.NOT_FOUND).json({
             success: false,
             message: `${req.user.role} profile not found`,
         });
@@ -1378,7 +1378,7 @@ export const unlikeShortComment = asyncHandler(async (req, res) => {
         }],
     });
     if (!comment) {
-        return res.status(404).json({ success: false, message: "Comment not found" });
+        return res.status(STATUS_CODES.NOT_FOUND).json({ success: false, message: "Comment not found" });
     }
 
     await ShortCommentLike.destroy({ where: { commentId, ...actor } });
@@ -1396,22 +1396,22 @@ export const updateShortComment = asyncHandler(async (req, res) => {
     const { comment } = req.body;
     const actor = await getShortActor(req);
     if (!shortId || !commentId) {
-        return res.status(400).json({
+        return res.status(STATUS_CODES.BAD_REQUEST).json({
             success: false,
             message: "Invalid Short or comment ID",
         });
     }
     if (!actor) {
-        return res.status(404).json({
+        return res.status(STATUS_CODES.NOT_FOUND).json({
             success: false,
             message: `${req.user.role} profile not found`,
         });
     }
     if (typeof comment !== "string" || !comment.trim()) {
-        return res.status(400).json({ success: false, message: "Comment cannot be empty" });
+        return res.status(STATUS_CODES.BAD_REQUEST).json({ success: false, message: "Comment cannot be empty" });
     }
     if (comment.trim().length > 2000) {
-        return res.status(400).json({
+        return res.status(STATUS_CODES.BAD_REQUEST).json({
             success: false,
             message: "Comment cannot exceed 2000 characters",
         });
@@ -1421,7 +1421,7 @@ export const updateShortComment = asyncHandler(async (req, res) => {
         where: { id: commentId, shortId, ...actor },
     });
     if (!existingComment) {
-        return res.status(404).json({
+        return res.status(STATUS_CODES.NOT_FOUND).json({
             success: false,
             message: "Comment not found or you are not authorized to edit it",
         });
@@ -1447,13 +1447,13 @@ export const deleteShortComment = asyncHandler(async (req, res) => {
     const commentId = parsePositiveId(req.params.commentId);
     const actor = await getShortActor(req);
     if (!shortId || !commentId) {
-        return res.status(400).json({
+        return res.status(STATUS_CODES.BAD_REQUEST).json({
             success: false,
             message: "Invalid Short or comment ID",
         });
     }
     if (!actor) {
-        return res.status(404).json({
+        return res.status(STATUS_CODES.NOT_FOUND).json({
             success: false,
             message: `${req.user.role} profile not found`,
         });
@@ -1462,7 +1462,7 @@ export const deleteShortComment = asyncHandler(async (req, res) => {
         where: { id: commentId, shortId, ...actor },
     });
     if (!existingComment) {
-        return res.status(404).json({
+        return res.status(STATUS_CODES.NOT_FOUND).json({
             success: false,
             message: "Comment not found or you are not authorized to delete it",
         });
