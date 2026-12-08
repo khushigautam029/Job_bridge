@@ -1,4 +1,3 @@
-
 import cloudinary from "../config/cloudinary.js";
 
 const generateShortUploadSignature = (userId) => {

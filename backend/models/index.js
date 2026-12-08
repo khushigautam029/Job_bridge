@@ -27,6 +27,7 @@ import RecruiterProfile from "./RecruiterProfile.js";
 import SavedJob from "./SavedJob.js";
 import Short from "./Short.js";
 import ShortComment from "./ShortComment.js";
+import ShortCommentLike from "./ShortCommentLike.js";
 import ShortLike from "./ShortLike.js";
 import Skill from "./Skill.js";
 import User from "./User.js";
@@ -585,10 +586,66 @@ ShortComment.belongsTo(CandidateProfile, {
     as: "candidate",
 });
 
+// Recruiter and threaded-reply associations for Shorts comments
+RecruiterProfile.hasMany(ShortComment, {
+    foreignKey: "recruiterId",
+    as: "recruiterShortComments",
+    onDelete: "CASCADE",
+});
+
+ShortComment.belongsTo(RecruiterProfile, {
+    foreignKey: "recruiterId",
+    as: "recruiter",
+});
+
+ShortComment.hasMany(ShortComment, {
+    foreignKey: "parentCommentId",
+    as: "replies",
+    onDelete: "CASCADE",
+});
+
+ShortComment.belongsTo(ShortComment, {
+    foreignKey: "parentCommentId",
+    as: "parentComment",
+});
+
+ShortComment.hasMany(ShortCommentLike, {
+    foreignKey: "commentId",
+    as: "commentLikes",
+    onDelete: "CASCADE",
+});
+
+ShortCommentLike.belongsTo(ShortComment, {
+    foreignKey: "commentId",
+    as: "comment",
+});
+
+CandidateProfile.hasMany(ShortCommentLike, {
+    foreignKey: "candidateId",
+    as: "shortCommentLikes",
+    onDelete: "CASCADE",
+});
+
+ShortCommentLike.belongsTo(CandidateProfile, {
+    foreignKey: "candidateId",
+    as: "candidate",
+});
+
+RecruiterProfile.hasMany(ShortCommentLike, {
+    foreignKey: "recruiterId",
+    as: "recruiterShortCommentLikes",
+    onDelete: "CASCADE",
+});
+
+ShortCommentLike.belongsTo(RecruiterProfile, {
+    foreignKey: "recruiterId",
+    as: "recruiter",
+});
+
 export {
     AiConversation, AiMessage, Application, ApplicationPassPlan, ApplicationStatusHistory, AtsAnalysis, CandidateEducation, CandidateExperience, CandidatePlan, CandidateProfile, CandidateProject,
     CandidateSkill, ChatConversation,
     ChatConversationMember, ChatMessage, Company, Interview, Job, JobCategory, JobSkill, MockInterview, MockInterviewQuestion, MockInterviewReport, Notification, Payment, RecruiterProfile,
-    SavedJob, Short, ShortComment, ShortLike, Skill, User, UserPreference
+    SavedJob, Short, ShortComment, ShortCommentLike, ShortLike, Skill, User, UserPreference
 };
 

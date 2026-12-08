@@ -19,8 +19,20 @@ const ShortComment = sequelize.define(
 
         candidateId: {
             type: DataTypes.INTEGER,
-            allowNull: false,
+            allowNull: true,
             field: "candidate_id",
+        },
+
+        recruiterId: {
+            type: DataTypes.INTEGER,
+            allowNull: true,
+            field: "recruiter_id",
+        },
+
+        parentCommentId: {
+            type: DataTypes.INTEGER,
+            allowNull: true,
+            field: "parent_comment_id",
         },
 
         comment: {

@@ -96,12 +96,26 @@ export const getShortComments = async (
     return getData(response);
 };
 
-export const addShortComment = async (shortId, comment) => {
+export const addShortComment = async (shortId, comment, parentCommentId = null) => {
     const response = await api.post(
         `/shorts/${encodeURIComponent(shortId)}/comments`,
-        { comment }
+        { comment, parentCommentId }
     );
     return getData(response).comment;
+};
+
+export const likeShortComment = async (shortId, commentId) => {
+    const response = await api.put(
+        `/shorts/${encodeURIComponent(shortId)}/comments/${encodeURIComponent(commentId)}/like`
+    );
+    return getData(response);
+};
+
+export const unlikeShortComment = async (shortId, commentId) => {
+    const response = await api.delete(
+        `/shorts/${encodeURIComponent(shortId)}/comments/${encodeURIComponent(commentId)}/like`
+    );
+    return getData(response);
 };
 
 export const updateShortComment = async (shortId, commentId, comment) => {

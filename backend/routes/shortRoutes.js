@@ -12,7 +12,9 @@ import {
     getShortById,
     getShortComments,
     likeShort,
+    likeShortComment,
     unlikeShort,
+    unlikeShortComment,
     updateShort,
     updateShortComment,
 } from "../controllers/shortController.js";
@@ -90,37 +92,47 @@ router.delete(
     unlikeShort
 );
 
-// Candidate comment routes
-// Add a comment
+// Candidate and recruiter comment routes
 router.post(
     "/:shortId/comments",
     authMiddleware,
-    roleMiddleware("CANDIDATE"),
+    roleMiddleware("CANDIDATE", "RECRUITER"),
     addShortComment
 );
 
-// Get comments of a short
 router.get(
     "/:shortId/comments",
     authMiddleware,
-    roleMiddleware("CANDIDATE"),
+    roleMiddleware("CANDIDATE", "RECRUITER"),
     getShortComments
 );
 
-// Update own comment
 router.put(
     "/:shortId/comments/:commentId",
     authMiddleware,
-    roleMiddleware("CANDIDATE"),
+    roleMiddleware("CANDIDATE", "RECRUITER"),
     updateShortComment
 );
 
-// Delete own comment
 router.delete(
     "/:shortId/comments/:commentId",
     authMiddleware,
-    roleMiddleware("CANDIDATE"),
+    roleMiddleware("CANDIDATE", "RECRUITER"),
     deleteShortComment
+);
+
+router.put(
+    "/:shortId/comments/:commentId/like",
+    authMiddleware,
+    roleMiddleware("CANDIDATE", "RECRUITER"),
+    likeShortComment
+);
+
+router.delete(
+    "/:shortId/comments/:commentId/like",
+    authMiddleware,
+    roleMiddleware("CANDIDATE", "RECRUITER"),
+    unlikeShortComment
 );
 
 export default router;

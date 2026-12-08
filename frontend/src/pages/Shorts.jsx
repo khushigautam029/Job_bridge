@@ -7,6 +7,7 @@ import {
     MessageCircle,
     Play,
     Plus,
+    Reply,
     Send,
     Share2,
     Upload,
@@ -22,8 +23,10 @@ import {
     getShortComments,
     getShortUploadSignature,
     likeShort as likeShortRequest,
+    likeShortComment as likeShortCommentRequest,
     publishShort,
     unlikeShort as unlikeShortRequest,
+    unlikeShortComment as unlikeShortCommentRequest,
     updateShortComment,
     uploadShortVideo,
 } from "../services/shortService";
@@ -50,15 +53,38 @@ const formatTimeAgo = (date) => {
 };
 
 const normalizeComment = (comment, own = false) => {
-    const author = comment.candidate?.user?.name || comment.author || "Candidate";
+    const author =
+        comment.candidate?.user?.name ||
+        comment.recruiter?.company?.name ||
+        comment.recruiter?.user?.name ||
+        comment.author ||
+        "User";
     return {
         id: String(comment.id),
         author,
         initials: getInitials(author),
         text: comment.comment || comment.text || "",
+        parentCommentId: comment.parentCommentId
+            ? String(comment.parentCommentId)
+            : null,
         own: Boolean(comment.isOwn || own),
+        likeCount: Number(comment.likeCount) || 0,
+        isLiked: Boolean(comment.isLiked),
+        replies: (comment.replies || []).map((reply) => normalizeComment(reply)),
     };
 };
+
+const updateCommentTree = (comments, commentId, update) =>
+    comments.map((comment) => comment.id === commentId
+        ? update(comment)
+        : {
+            ...comment,
+            replies: updateCommentTree(comment.replies || [], commentId, update),
+        }
+    );
+
+const getCommentDraftKey = (shortId, parentCommentId = null) =>
+    `${shortId}:${parentCommentId || "root"}`;
 
 const normalizeShort = (short, fallbackUser) => {
     const recruiter = short.recruiter || {};
@@ -81,6 +107,7 @@ const normalizeShort = (short, fallbackUser) => {
         likes: Number(short.likeCount) || 0,
         isLiked: Boolean(short.isLiked),
         commentCount: Number(short.commentCount ?? comments.length),
+        rootCommentCount: Number(short.rootCommentCount ?? comments.length),
         comments,
     };
 };
@@ -101,6 +128,54 @@ const getStoredUser = () => {
     }
 };
 
+const ShortVideo = ({ src, className, label }) => {
+    const videoRef = useRef(null);
+
+    useEffect(() => {
+        const video = videoRef.current;
+        if (!video) return undefined;
+
+        const playVideo = () => {
+            video.play().catch((error) => {
+                if (error.name !== "NotAllowedError" && error.name !== "AbortError") {
+                    console.error("Unable to autoplay short video.", error);
+                }
+            });
+        };
+
+        if (typeof IntersectionObserver === "undefined") {
+            playVideo();
+            return () => video.pause();
+        }
+
+        const observer = new IntersectionObserver(([entry]) => {
+            if (entry.isIntersecting && entry.intersectionRatio >= 0.5) {
+                playVideo();
+            } else {
+                video.pause();
+            }
+        }, { threshold: 0.5 });
+
+        observer.observe(video);
+        return () => {
+            observer.disconnect();
+            video.pause();
+        };
+    }, []);
+
+    return (
+        <video
+            ref={videoRef}
+            src={src}
+            controls
+            muted
+            playsInline
+            className={className}
+            aria-label={label}
+        />
+    );
+};
+
 const Shorts = ({ role }) => {
     const [user] = useState(getStoredUser);
     const isRecruiter = role === "RECRUITER";
@@ -116,12 +191,15 @@ const Shorts = ({ role }) => {
     const [pendingLikes, setPendingLikes] = useState(() => new Set());
     const [pendingDeletes, setPendingDeletes] = useState(() => new Set());
     const [pendingComments, setPendingComments] = useState(() => new Set());
+    const [pendingCommentLikes, setPendingCommentLikes] = useState(() => new Set());
     const [loadingCommentPages, setLoadingCommentPages] = useState(() => new Set());
     const [commentPages, setCommentPages] = useState({});
     const [savingComment, setSavingComment] = useState(false);
     const [commentDrafts, setCommentDrafts] = useState({});
     const [editingComment, setEditingComment] = useState(null);
     const [editDraft, setEditDraft] = useState("");
+    const [activeReply, setActiveReply] = useState(null);
+    const [replyDrafts, setReplyDrafts] = useState({});
     const [composerOpen, setComposerOpen] = useState(false);
     const [caption, setCaption] = useState("");
     const [videoUrl, setVideoUrl] = useState("");
@@ -169,29 +247,51 @@ const Shorts = ({ role }) => {
         };
     }, [isRecruiter, refreshKey, user]);
 
-    const addComment = async (shortId) => {
-        const text = (commentDrafts[shortId] || "").trim();
+    const addComment = async (shortId, parentCommentId = null) => {
+        const draftKey = parentCommentId
+            ? getCommentDraftKey(shortId, parentCommentId)
+            : getCommentDraftKey(shortId);
+        const drafts = parentCommentId ? replyDrafts : commentDrafts;
+        const text = (drafts[draftKey] || "").trim();
         if (!text) return;
-        setPendingComments((current) => new Set(current).add(shortId));
+        const pendingKey = `${shortId}:${parentCommentId || "root"}`;
+        setPendingComments((current) => new Set(current).add(pendingKey));
         try {
-            const savedComment = await createShortComment(shortId, text);
+            const savedComment = await createShortComment(shortId, text, parentCommentId);
             const normalizedComment = normalizeComment(savedComment, true);
             setShorts((current) => current.map((short) =>
                 short.id === shortId
                     ? {
                         ...short,
-                        comments: [normalizedComment, ...short.comments],
+                        comments: normalizedComment.parentCommentId
+                            ? short.comments.map((root) =>
+                                root.id === normalizedComment.parentCommentId
+                                    ? {
+                                        ...root,
+                                        replies: [...root.replies, normalizedComment],
+                                    }
+                                    : root
+                            )
+                            : [normalizedComment, ...short.comments],
                         commentCount: short.commentCount + 1,
+                        rootCommentCount:
+                            short.rootCommentCount +
+                            (normalizedComment.parentCommentId ? 0 : 1),
                     }
                     : short
             ));
-            setCommentDrafts((current) => ({ ...current, [shortId]: "" }));
+            if (parentCommentId) {
+                setReplyDrafts((current) => ({ ...current, [draftKey]: "" }));
+                setActiveReply(null);
+            } else {
+                setCommentDrafts((current) => ({ ...current, [draftKey]: "" }));
+            }
         } catch (error) {
             toast.error(getErrorMessage(error, "Unable to post your comment."));
         } finally {
             setPendingComments((current) => {
                 const next = new Set(current);
-                next.delete(shortId);
+                next.delete(pendingKey);
                 return next;
             });
         }
@@ -207,9 +307,7 @@ const Shorts = ({ role }) => {
             setShorts((current) => current.map((short) => short.id === shortId
                 ? {
                     ...short,
-                    comments: short.comments.map((comment) =>
-                        comment.id === commentId ? normalizedComment : comment
-                    ),
+                    comments: updateCommentTree(short.comments, commentId, () => normalizedComment),
                 }
                 : short
             ));
@@ -265,10 +363,39 @@ const Shorts = ({ role }) => {
         }
     };
 
+    const toggleCommentLike = async (shortId, comment) => {
+        if (pendingCommentLikes.has(comment.id)) return;
+        setPendingCommentLikes((current) => new Set(current).add(comment.id));
+        try {
+            const result = comment.isLiked
+                ? await unlikeShortCommentRequest(shortId, comment.id)
+                : await likeShortCommentRequest(shortId, comment.id);
+            setShorts((current) => current.map((short) => short.id === shortId
+                ? {
+                    ...short,
+                    comments: updateCommentTree(short.comments, comment.id, (item) => ({
+                        ...item,
+                        isLiked: result.liked,
+                        likeCount: Number(result.likeCount),
+                    })),
+                }
+                : short
+            ));
+        } catch (error) {
+            toast.error(getErrorMessage(error, "Unable to update your comment like."));
+        } finally {
+            setPendingCommentLikes((current) => {
+                const next = new Set(current);
+                next.delete(comment.id);
+                return next;
+            });
+        }
+    };
+
     const loadMoreComments = async (short) => {
         if (
             loadingCommentPages.has(short.id) ||
-            short.comments.length >= short.commentCount
+            short.comments.length >= short.rootCommentCount
         ) return;
         const page = (commentPages[short.id] || 1) + 1;
         setLoadingCommentPages((current) => new Set(current).add(short.id));
@@ -284,6 +411,7 @@ const Shorts = ({ role }) => {
                             .filter((comment) => !item.comments.some((existing) => existing.id === comment.id)),
                     ],
                     commentCount: result.pagination.totalComments,
+                    rootCommentCount: result.pagination.totalRootComments,
                 }
                 : item
             ));
@@ -455,32 +583,149 @@ const Shorts = ({ role }) => {
         setCopied(true);
     };
 
+    const renderComment = (comment, short, depth = 0) => {
+        const replyKey = `${short.id}:${comment.id}`;
+        const replyDraftKey = getCommentDraftKey(short.id, comment.id);
+        const isEditing = editingComment === `${short.id}:${comment.id}`;
+
+        return (
+            <div key={comment.id} className={depth === 0 ? "" : "py-1"}>
+                <div className="flex items-start gap-2.5">
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[10px] font-bold text-slate-600">
+                        {comment.initials}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-slate-800">{comment.author}</span>
+                            {comment.own && !isEditing && (
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setEditingComment(`${short.id}:${comment.id}`);
+                                        setEditDraft(comment.text);
+                                    }}
+                                    className="text-[11px] font-semibold text-indigo-600 hover:text-indigo-800"
+                                >
+                                    Edit
+                                </button>
+                            )}
+                        </div>
+                        {isEditing ? (
+                            <div className="mt-1 flex gap-2">
+                                <input
+                                    value={editDraft}
+                                    onChange={(event) => setEditDraft(event.target.value)}
+                                    className="min-w-0 flex-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs outline-none focus:border-indigo-400"
+                                    aria-label="Edit your comment"
+                                />
+                                <button
+                                    type="button"
+                                    onClick={() => saveComment(short.id, comment.id)}
+                                    disabled={savingComment}
+                                    className="rounded-lg bg-indigo-600 px-2 text-white hover:bg-indigo-700 disabled:opacity-50"
+                                    aria-label="Save comment"
+                                >
+                                    <Check size={14} />
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setEditingComment(null)}
+                                    className="rounded-lg bg-slate-100 px-2 text-slate-500 hover:bg-slate-200"
+                                    aria-label="Cancel edit"
+                                >
+                                    <X size={14} />
+                                </button>
+                            </div>
+                        ) : (
+                            <p className="mt-0.5 break-words text-sm leading-5 text-slate-600">{comment.text}</p>
+                        )}
+                        <div className="mt-1 flex items-center gap-4">
+                            <button
+                                type="button"
+                                onClick={() => toggleCommentLike(short.id, comment)}
+                                disabled={pendingCommentLikes.has(comment.id)}
+                                aria-pressed={comment.isLiked}
+                                aria-label={comment.isLiked ? "Unlike comment" : "Like comment"}
+                                className={`inline-flex items-center gap-1 text-[11px] font-semibold disabled:opacity-50 ${comment.isLiked ? "text-rose-500" : "text-slate-400 hover:text-rose-500"}`}
+                            >
+                                <Heart size={13} fill={comment.isLiked ? "currentColor" : "none"} />
+                                {comment.likeCount > 0 && comment.likeCount}
+                                <span>{comment.isLiked ? "Liked" : "Like"}</span>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setActiveReply(activeReply === replyKey ? null : replyKey)}
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-400 hover:text-indigo-600"
+                            >
+                                <Reply size={13} />
+                                Reply
+                            </button>
+                        </div>
+                        {activeReply === replyKey && (
+                            <form
+                                className="mt-2 flex items-center gap-2"
+                                onSubmit={(event) => {
+                                    event.preventDefault();
+                                    addComment(short.id, comment.id);
+                                }}
+                            >
+                                <input
+                                    value={replyDrafts[replyDraftKey] || ""}
+                                    onChange={(event) => setReplyDrafts((current) => ({ ...current, [replyDraftKey]: event.target.value }))}
+                                    maxLength={2000}
+                                    placeholder={`Reply to ${comment.author}...`}
+                                    className="min-w-0 flex-1 border-b border-slate-200 bg-transparent py-1.5 text-xs text-slate-700 outline-none placeholder:text-slate-400 focus:border-indigo-400"
+                                    aria-label={`Reply to ${comment.author}`}
+                                />
+                                <button
+                                    type="submit"
+                                    disabled={pendingComments.has(replyKey) || !replyDrafts[replyDraftKey]?.trim()}
+                                    className="rounded-full p-1.5 text-indigo-600 hover:bg-indigo-50 disabled:opacity-40"
+                                    aria-label="Post reply"
+                                >
+                                    {pendingComments.has(replyKey)
+                                        ? <LoaderCircle size={15} className="animate-spin" />
+                                        : <Send size={15} />}
+                                </button>
+                            </form>
+                        )}
+                    </div>
+                </div>
+                {comment.replies.length > 0 && (
+                    <div className="ml-4 mt-2 space-y-3 border-l border-slate-200 pl-4">
+                        {comment.replies.map((reply) => renderComment(reply, short, depth + 1))}
+                    </div>
+                )}
+            </div>
+        );
+    };
+
     return (
         <div className="mx-auto min-h-[calc(100vh-9rem)] max-w-[1120px] pb-10">
-            <header className="mb-5 flex justify-between gap-4">
+            <div className="mb-6 flex items-center justify-between gap-4">
+                <div>
+                    <h2 className="text-lg font-bold text-slate-900">
+                        {isRecruiter ? "Your videos" : "For you"}
+                    </h2>
+
+                    <p className="mt-1 text-xs text-slate-500">
+                        {isRecruiter
+                            ? "Manage the shorts you’ve shared with candidates."
+                            : "Scroll into a new team and their workplace."}
+                    </p>
+                </div>
+
                 {isRecruiter && (
                     <button
                         type="button"
                         onClick={() => setComposerOpen(true)}
-                        className="ml-auto inline-flex shrink-0 items-center gap-2 rounded-full bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700"
+                        className="inline-flex shrink-0 items-center gap-2 rounded-full bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700"
                     >
                         <Plus size={17} />
-                        <span className="hidden sm:inline">Create short</span>
+                        <span className="hidden sm:inline">Create Short</span>
                         <span className="sm:hidden">Create</span>
                     </button>
                 )}
-            </header>
-
-            <div className="mb-4 flex items-center justify-between">
-                <div>
-                    <h2 className="text-lg font-bold text-slate-900">{isRecruiter ? "Your videos" : "For you"}</h2>
-                    <p className="mt-0.5 text-xs text-slate-500">
-                        {isRecruiter ? "Manage the shorts you’ve shared with candidates." : "Scroll into a new team and their workplace."}
-                    </p>
-                </div>
-                <span className="rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-slate-500 shadow-sm">
-                    {pagination?.totalShorts ?? visibleShorts.length} {(pagination?.totalShorts ?? visibleShorts.length) === 1 ? "short" : "shorts"}
-                </span>
             </div>
 
             {loading ? (
@@ -504,12 +749,10 @@ const Shorts = ({ role }) => {
                             >
                                 <div className={`group relative aspect-[9/16] w-full shrink-0 overflow-hidden bg-gradient-to-br ${short.color} md:aspect-auto md:h-[min(72vh,680px)] md:w-[390px]`}>
                                     {short.videoUrl ? (
-                                        <video
+                                        <ShortVideo
                                             src={short.videoUrl}
-                                            controls
-                                            playsInline
                                             className="absolute inset-0 h-full w-full bg-black object-cover"
-                                            aria-label={`${short.recruiter}'s short`}
+                                            label={`${short.recruiter}'s short`}
                                         />
                                     ) : (
                                         short.image && (
@@ -554,17 +797,19 @@ const Shorts = ({ role }) => {
                                     </div>
 
                                     <div className="absolute bottom-5 right-3 flex flex-col items-center gap-4 text-white">
-                                        <button
-                                            type="button"
-                                            onClick={() => toggleLike(short)}
-                                            disabled={pendingLikes.has(short.id)}
-                                            className={`flex flex-col items-center gap-1 drop-shadow transition hover:scale-110 disabled:opacity-60 ${liked ? "text-rose-400" : "text-white"}`}
-                                            aria-pressed={liked}
-                                            aria-label={liked ? "Unlike short" : "Like short"}
-                                        >
-                                            <Heart size={25} fill={liked ? "currentColor" : "none"} />
-                                            <span className="text-[11px] font-bold">{short.likes}</span>
-                                        </button>
+                                        {!isRecruiter && (
+                                            <button
+                                                type="button"
+                                                onClick={() => toggleLike(short)}
+                                                disabled={pendingLikes.has(short.id)}
+                                                className={`flex flex-col items-center gap-1 drop-shadow transition hover:scale-110 disabled:opacity-60 ${liked ? "text-rose-400" : "text-white"}`}
+                                                aria-pressed={liked}
+                                                aria-label={liked ? "Unlike short" : "Like short"}
+                                            >
+                                                <Heart size={25} fill={liked ? "currentColor" : "none"} />
+                                                <span className="text-[11px] font-bold">{short.likes}</span>
+                                            </button>
+                                        )}
                                         <button
                                             type="button"
                                             onClick={() => document.getElementById(`comments-${short.id}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" })}
@@ -616,29 +861,8 @@ const Shorts = ({ role }) => {
                                                 <p className="mt-1 text-xs text-slate-400">Be the first to comment on this short.</p>
                                             </div>
                                         )}
-                                        {short.comments.map((comment) => (
-                                            <div key={comment.id} className="flex items-start gap-3">
-                                                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[10px] font-bold text-slate-600">{comment.initials}</div>
-                                                <div className="min-w-0 flex-1">
-                                                    <div className="flex items-center justify-between gap-2">
-                                                        <span className="text-xs font-bold text-slate-800">{comment.author}</span>
-                                                        {comment.own && editingComment !== `${short.id}:${comment.id}` && (
-                                                            <button type="button" onClick={() => { setEditingComment(`${short.id}:${comment.id}`); setEditDraft(comment.text); }} className="text-[11px] font-semibold text-indigo-600 hover:text-indigo-800">Edit</button>
-                                                        )}
-                                                    </div>
-                                                    {editingComment === `${short.id}:${comment.id}` ? (
-                                                        <div className="mt-1 flex gap-2">
-                                                            <input value={editDraft} onChange={(event) => setEditDraft(event.target.value)} className="min-w-0 flex-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs outline-none focus:border-indigo-400" aria-label="Edit your comment" />
-                                                            <button type="button" onClick={() => saveComment(short.id, comment.id)} disabled={savingComment} className="rounded-lg bg-indigo-600 px-2 text-white hover:bg-indigo-700 disabled:opacity-50" aria-label="Save comment"><Check size={14} /></button>
-                                                            <button type="button" onClick={() => setEditingComment(null)} className="rounded-lg bg-slate-100 px-2 text-slate-500 hover:bg-slate-200" aria-label="Cancel edit"><X size={14} /></button>
-                                                        </div>
-                                                    ) : (
-                                                        <p className="mt-0.5 break-words text-sm leading-5 text-slate-600">{comment.text}</p>
-                                                    )}
-                                                </div>
-                                            </div>
-                                        ))}
-                                        {short.comments.length < short.commentCount && (
+                                        {short.comments.map((comment) => renderComment(comment, short))}
+                                        {short.comments.length < short.rootCommentCount && (
                                             <button
                                                 type="button"
                                                 onClick={() => loadMoreComments(short)}
@@ -650,24 +874,32 @@ const Shorts = ({ role }) => {
                                         )}
                                     </div>
 
-                                    {!isRecruiter && (
-                                        <form className="border-t border-slate-100 px-4 py-3 sm:px-5" onSubmit={(event) => { event.preventDefault(); addComment(short.id); }}>
-                                            <div className="flex items-center gap-2.5">
-                                                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[10px] font-bold text-slate-600">YO</div>
-                                                <input
-                                                    value={commentDrafts[short.id] || ""}
-                                                    onChange={(event) => setCommentDrafts((current) => ({ ...current, [short.id]: event.target.value }))}
-                                                    placeholder="Add a comment..."
-                                                    maxLength={2000}
-                                                    className="min-w-0 flex-1 rounded-full bg-slate-50 px-4 py-2.5 text-sm text-slate-700 outline-none ring-indigo-200 transition placeholder:text-slate-400 focus:ring-2"
-                                                    aria-label={`Comment on ${short.recruiter}'s short`}
-                                                />
-                                                <button type="submit" disabled={pendingComments.has(short.id) || !commentDrafts[short.id]?.trim()} className="rounded-full p-2 text-indigo-600 transition hover:bg-indigo-50 disabled:opacity-40" aria-label="Post comment">
-                                                    {pendingComments.has(short.id) ? <LoaderCircle size={17} className="animate-spin" /> : <Send size={17} />}
-                                                </button>
-                                            </div>
-                                        </form>
-                                    )}
+                                    <form
+                                        className="border-t border-slate-100 px-4 py-3 sm:px-5"
+                                        onSubmit={(event) => {
+                                            event.preventDefault();
+                                            addComment(short.id);
+                                        }}
+                                    >
+                                        <div className="flex items-center gap-2.5">
+                                            <input
+                                                value={commentDrafts[getCommentDraftKey(short.id)] || ""}
+                                                onChange={(event) => setCommentDrafts((current) => ({ ...current, [getCommentDraftKey(short.id)]: event.target.value }))}
+                                                placeholder={isRecruiter ? "Reply to candidates..." : "Add a comment..."}
+                                                maxLength={2000}
+                                                className="min-w-0 flex-1 rounded-full bg-slate-50 px-4 py-2.5 text-sm text-slate-700 outline-none ring-indigo-200 transition placeholder:text-slate-400 focus:ring-2"
+                                                aria-label={`Comment on ${short.recruiter}'s short`}
+                                            />
+                                            <button
+                                                type="submit"
+                                                disabled={pendingComments.has(`${short.id}:root`) || !commentDrafts[getCommentDraftKey(short.id)]?.trim()}
+                                                className="rounded-full p-2 text-indigo-600 transition hover:bg-indigo-50 disabled:opacity-40"
+                                                aria-label="Post comment"
+                                            >
+                                                {pendingComments.has(`${short.id}:root`) ? <LoaderCircle size={17} className="animate-spin" /> : <Send size={17} />}
+                                            </button>
+                                        </div>
+                                    </form>
                                 </div>
                             </article>
                         );
@@ -738,7 +970,7 @@ const Shorts = ({ role }) => {
                                     </div>
                                 )}
                                 {videoUrl && (
-                                    <video src={videoUrl} controls muted playsInline className="mt-3 max-h-48 w-full rounded-xl bg-slate-950 object-contain" />
+                                    <video src={videoUrl} controls autoPlay muted playsInline className="mt-3 max-h-48 w-full rounded-xl bg-slate-950 object-contain" />
                                 )}
                                 {uploading && (
                                     <div className="mt-3">

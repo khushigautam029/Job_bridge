@@ -6,6 +6,7 @@ import {
     RecruiterProfile,
     Short,
     ShortComment,
+    ShortCommentLike,
     ShortLike,
     User
 } from "../models/index.js";
@@ -15,38 +16,119 @@ import generateShortUploadSignature, {
 } from "../services/cloudinaryService.js";
 import asyncHandler from "../utils/asyncHandler.js";
 
+const getShortCommentAuthorInclude = () => [
+    {
+        model: CandidateProfile,
+        as: "candidate",
+        attributes: ["id", "profileImage"],
+        required: false,
+        include: [
+            {
+                model: User,
+                as: "user",
+                attributes: ["id", "name"],
+                required: false,
+                where: { isActive: true },
+            },
+        ],
+    },
+    {
+        model: RecruiterProfile,
+        as: "recruiter",
+        attributes: ["id", "designation"],
+        required: false,
+        include: [
+            {
+                model: User,
+                as: "user",
+                attributes: ["id", "name"],
+                required: false,
+                where: { isActive: true },
+            },
+            {
+                model: Company,
+                as: "company",
+                attributes: ["id", "name", "logo"],
+                required: false,
+            },
+        ],
+    },
+];
+
+const getShortCommentRepliesInclude = () => ({
+    model: ShortComment,
+    as: "replies",
+    attributes: [
+        "id",
+        "shortId",
+        "candidateId",
+        "recruiterId",
+        "parentCommentId",
+        "comment",
+        "createdAt",
+    ],
+    separate: true,
+    order: [["createdAt", "ASC"], ["id", "ASC"]],
+    include: getShortCommentAuthorInclude(),
+});
+
 const getShortCommentInclude = () => ({
     model: ShortComment,
     as: "comments",
-    attributes: ["id", "shortId", "candidateId", "comment", "createdAt"],
+    attributes: [
+        "id",
+        "shortId",
+        "candidateId",
+        "recruiterId",
+        "parentCommentId",
+        "comment",
+        "createdAt",
+    ],
+    where: { parentCommentId: null },
     separate: true,
     limit: 3,
     order: [["createdAt", "DESC"], ["id", "DESC"]],
     include: [
-        {
-            model: CandidateProfile,
-            as: "candidate",
-            attributes: ["id", "profileImage"],
-            required: true,
-            include: [
-                {
-                    model: User,
-                    as: "user",
-                    attributes: ["id", "name"],
-                    required: true,
-                    where: { isActive: true },
-                },
-            ],
-        },
+        ...getShortCommentAuthorInclude(),
+        getShortCommentRepliesInclude(),
     ],
 });
 
-const addShortEngagementData = async (shorts, candidateId = null) => {
+const getShortActor = async (req) => {
+    if (req.user.role?.toUpperCase() === "RECRUITER") {
+        const profile = await RecruiterProfile.findOne({
+            where: { userId: req.user.id },
+            attributes: ["id"],
+        });
+        return profile ? { recruiterId: profile.id, candidateId: null } : null;
+    }
+
+    const profile = await CandidateProfile.findOne({
+        where: { userId: req.user.id },
+        attributes: ["id"],
+    });
+    return profile ? { candidateId: profile.id, recruiterId: null } : null;
+};
+
+const addShortEngagementData = async (shorts, actor = null) => {
     if (shorts.length === 0) return [];
 
     const shortIds = shorts.map((short) => short.id);
     const where = { shortId: { [Op.in]: shortIds } };
-    const [likeCounts, commentCounts, candidateLikes] = await Promise.all([
+    const commentIds = shorts.flatMap((short) =>
+        (short.comments || []).flatMap((comment) => [
+            comment.id,
+            ...(comment.replies || []).map((reply) => reply.id),
+        ])
+    );
+    const [
+        likeCounts,
+        commentCounts,
+        rootCommentCounts,
+        candidateLikes,
+        commentLikeCounts,
+        actorCommentLikes,
+    ] = await Promise.all([
         ShortLike.findAll({
             attributes: ["shortId", [fn("COUNT", col("id")), "count"]],
             where,
@@ -59,10 +141,36 @@ const addShortEngagementData = async (shorts, candidateId = null) => {
             group: ["shortId"],
             raw: true,
         }),
-        candidateId
+        ShortComment.findAll({
+            attributes: ["shortId", [fn("COUNT", col("id")), "count"]],
+            where: { ...where, parentCommentId: null },
+            group: ["shortId"],
+            raw: true,
+        }),
+        actor?.candidateId
             ? ShortLike.findAll({
                 attributes: ["shortId"],
-                where: { ...where, candidateId },
+                where: { ...where, candidateId: actor.candidateId },
+                raw: true,
+            })
+            : Promise.resolve([]),
+        commentIds.length
+            ? ShortCommentLike.findAll({
+                attributes: ["commentId", [fn("COUNT", col("id")), "count"]],
+                where: { commentId: { [Op.in]: commentIds } },
+                group: ["commentId"],
+                raw: true,
+            })
+            : Promise.resolve([]),
+        commentIds.length && actor
+            ? ShortCommentLike.findAll({
+                attributes: ["commentId"],
+                where: {
+                    commentId: { [Op.in]: commentIds },
+                    ...(actor.candidateId
+                        ? { candidateId: actor.candidateId }
+                        : { recruiterId: actor.recruiterId }),
+                },
                 raw: true,
             })
             : Promise.resolve([]),
@@ -74,23 +182,91 @@ const addShortEngagementData = async (shorts, candidateId = null) => {
     const commentCountByShortId = new Map(
         commentCounts.map((item) => [Number(item.shortId), Number(item.count)])
     );
+    const rootCommentCountByShortId = new Map(
+        rootCommentCounts.map((item) => [Number(item.shortId), Number(item.count)])
+    );
     const likedShortIds = new Set(
         candidateLikes.map((like) => Number(like.shortId))
     );
+    const commentLikeCountById = new Map(
+        commentLikeCounts.map((like) => [Number(like.commentId), Number(like.count)])
+    );
+    const likedCommentIds = new Set(
+        actorCommentLikes.map((like) => Number(like.commentId))
+    );
+
+    const enrichComment = (comment) => ({
+        ...comment,
+        isOwn: Boolean(
+            (actor?.candidateId && comment.candidateId === actor.candidateId) ||
+            (actor?.recruiterId && comment.recruiterId === actor.recruiterId)
+        ),
+        likeCount: commentLikeCountById.get(comment.id) || 0,
+        isLiked: likedCommentIds.has(comment.id),
+        replies: (comment.replies || []).map(enrichComment),
+    });
 
     return shorts.map((short) => {
         const shortData = short.toJSON();
         return {
             ...shortData,
-            comments: (shortData.comments || []).map((comment) => ({
-                ...comment,
-                isOwn: candidateId !== null && comment.candidateId === candidateId,
-            })),
+            comments: (shortData.comments || []).map(enrichComment),
             likeCount: likeCountByShortId.get(short.id) || 0,
             commentCount: commentCountByShortId.get(short.id) || 0,
+            rootCommentCount:
+                rootCommentCountByShortId.get(short.id) || 0,
             isLiked: likedShortIds.has(short.id),
         };
     });
+};
+
+const addCommentEngagementData = async (comments, actor) => {
+    if (comments.length === 0) return [];
+
+    const commentIds = comments.flatMap((comment) => [
+        comment.id,
+        ...(comment.replies || []).map((reply) => reply.id),
+    ]);
+    const [likeCounts, actorLikes] = await Promise.all([
+        ShortCommentLike.findAll({
+            attributes: ["commentId", [fn("COUNT", col("id")), "count"]],
+            where: { commentId: { [Op.in]: commentIds } },
+            group: ["commentId"],
+            raw: true,
+        }),
+        ShortCommentLike.findAll({
+            attributes: ["commentId"],
+            where: {
+                commentId: { [Op.in]: commentIds },
+                ...(actor.candidateId
+                    ? { candidateId: actor.candidateId }
+                    : { recruiterId: actor.recruiterId }),
+            },
+            raw: true,
+        }),
+    ]);
+
+    const counts = new Map(
+        likeCounts.map((like) => [Number(like.commentId), Number(like.count)])
+    );
+    const likedIds = new Set(actorLikes.map((like) => Number(like.commentId)));
+    const enrichComment = (comment) => {
+        const data = typeof comment.toJSON === "function"
+            ? comment.toJSON()
+            : comment;
+        return {
+            ...data,
+            isOwn: Boolean(
+                (actor.candidateId && data.candidateId === actor.candidateId) ||
+                (actor.recruiterId && data.recruiterId === actor.recruiterId)
+            ),
+            likeCount: counts.get(data.id) || 0,
+            isLiked: likedIds.has(data.id),
+            replies: (data.replies || []).map(enrichComment),
+        };
+    };
+
+    return comments.map(enrichComment);
 };
 
 const parsePositiveId = (value) => {
@@ -279,7 +455,10 @@ export const completeShortUpload = asyncHandler(
                 getShortCommentInclude(),
             ],
         });
-        const [shortWithEngagement] = await addShortEngagementData([publishedShort]);
+        const [shortWithEngagement] = await addShortEngagementData(
+            [publishedShort],
+            { recruiterId: recruiterProfile.id, candidateId: null }
+        );
 
         return res.status(201).json({
             success: true,
@@ -391,7 +570,10 @@ export const getMyShorts = asyncHandler(
 
         // 6. Calculate total pages
         const totalPages = Math.ceil(count / limit);
-        const shortsWithEngagement = await addShortEngagementData(shorts);
+        const shortsWithEngagement = await addShortEngagementData(shorts, {
+            recruiterId: recruiterProfile.id,
+            candidateId: null,
+        });
 
         // 7. Return response
         return res.status(200).json({
@@ -820,7 +1002,7 @@ export const getCandidateShortsFeed = asyncHandler(async (req, res) => {
     // 5. Get the IDs of Shorts on the current page
     const shortsWithLikeData = await addShortEngagementData(
         shorts,
-        candidateProfile.id
+        { candidateId: candidateProfile.id, recruiterId: null }
     );
 
     // 8. Pagination details
@@ -980,22 +1162,29 @@ export const unlikeShort = asyncHandler(async (req, res) => {
 
 
 export const addShortComment = asyncHandler(async (req, res) => {
-    const { shortId } = req.params;
-    const { comment } = req.body;
-    const id = parsePositiveId(shortId);
+    const shortId = parsePositiveId(req.params.shortId);
+    const { comment, parentCommentId: rawParentCommentId } = req.body;
+    let parentCommentId =
+        rawParentCommentId === undefined || rawParentCommentId === null
+            ? null
+            : parsePositiveId(rawParentCommentId);
+    const actor = await getShortActor(req);
 
-    if (!id) {
-        return res.status(400).json({ success: false, message: "Invalid Short ID" });
-    }
-
-    // 1. Validate comment
-    if (!comment || typeof comment !== "string" || !comment.trim()) {
+    if (!shortId || (rawParentCommentId != null && !parentCommentId)) {
         return res.status(400).json({
             success: false,
-            message: "Comment cannot be empty",
+            message: "Invalid Short or parent comment ID",
         });
     }
-
+    if (!actor) {
+        return res.status(404).json({
+            success: false,
+            message: `${req.user.role} profile not found`,
+        });
+    }
+    if (typeof comment !== "string" || !comment.trim()) {
+        return res.status(400).json({ success: false, message: "Comment cannot be empty" });
+    }
     if (comment.trim().length > 2000) {
         return res.status(400).json({
             success: false,
@@ -1003,80 +1192,57 @@ export const addShortComment = asyncHandler(async (req, res) => {
         });
     }
 
-    // 2. Find candidate profile
-    const candidateProfile = await CandidateProfile.findOne({
-        where: {
-            userId: req.user.id,
-        },
-    });
-
-    if (!candidateProfile) {
-        return res.status(404).json({
-            success: false,
-            message: "Candidate profile not found",
-        });
-    }
-
-    // 3. Check whether the short exists and is published
     const short = await Short.findOne({
-        where: {
-            id,
-            status: "PUBLISHED",
-        },
+        where: { id: shortId, status: "PUBLISHED" },
+        attributes: ["id"],
     });
-
     if (!short) {
-        return res.status(404).json({
-            success: false,
-            message: "Short not found",
+        return res.status(404).json({ success: false, message: "Short not found" });
+    }
+    if (parentCommentId) {
+        const parentComment = await ShortComment.findOne({
+            where: { id: parentCommentId, shortId: short.id },
+            attributes: ["id", "parentCommentId"],
         });
+        if (!parentComment) {
+            return res.status(404).json({
+                success: false,
+                message: "Parent comment not found on this Short",
+            });
+        }
+        parentCommentId = parentComment.parentCommentId || parentComment.id;
     }
 
-    // 4. Create comment
     const newComment = await ShortComment.create({
         shortId: short.id,
-        candidateId: candidateProfile.id,
+        candidateId: actor.candidateId,
+        recruiterId: actor.recruiterId,
+        parentCommentId,
         comment: comment.trim(),
     });
-
-    // 5. Fetch comment with candidate details
     const savedComment = await ShortComment.findByPk(newComment.id, {
-        include: [
-            {
-                model: CandidateProfile,
-                as: "candidate",
-                attributes: ["id", "profileImage"],
-                include: [
-                    {
-                        model: User,
-                        as: "user",
-                        attributes: ["id", "name"],
-                    },
-                ],
-            },
-        ],
+        include: getShortCommentAuthorInclude(),
     });
+    const [commentWithEngagement] = await addCommentEngagementData(
+        [savedComment],
+        actor
+    );
 
     return res.status(201).json({
         success: true,
-        message: "Comment added successfully",
-        data: {
-            comment: savedComment,
-        },
+        message: parentCommentId ? "Reply added successfully" : "Comment added successfully",
+        data: { comment: commentWithEngagement },
     });
 });
 
 export const getShortComments = asyncHandler(async (req, res) => {
-    const { shortId } = req.params;
-    const id = parsePositiveId(shortId);
-    if (!id) {
+    const shortId = parsePositiveId(req.params.shortId);
+    if (!shortId) {
         return res.status(400).json({ success: false, message: "Invalid Short ID" });
     }
 
-    // 1. Pagination
     const page = Number(req.query.page) || 1;
     const limit = Number(req.query.limit) || 20;
-
     if (
         !Number.isInteger(page) ||
         page < 1 ||
@@ -1090,75 +1256,48 @@ export const getShortComments = asyncHandler(async (req, res) => {
         });
     }
 
-    const offset = (page - 1) * limit;
-
-    // 2. Check published short
-    const short = await Short.findOne({
-        where: {
-            id,
-            status: "PUBLISHED",
-        },
-        attributes: ["id"],
-    });
-
-    if (!short) {
+    const actor = await getShortActor(req);
+    if (!actor) {
         return res.status(404).json({
             success: false,
-            message: "Short not found",
+            message: `${req.user.role} profile not found`,
         });
     }
+    const short = await Short.findOne({
+        where: { id: shortId, status: "PUBLISHED" },
+        attributes: ["id"],
+    });
+    if (!short) {
+        return res.status(404).json({ success: false, message: "Short not found" });
+    }
 
-    // 3. Fetch comments
-    const { count, rows: comments } =
-        await ShortComment.findAndCountAll({
-            where: {
-                shortId: short.id,
-            },
-
-            include: [
-                {
-                    model: CandidateProfile,
-                    as: "candidate",
-                    attributes: ["id", "profileImage"],
-                    required: true,
-                    include: [
-                        {
-                            model: User,
-                            as: "user",
-                            attributes: ["id", "name"],
-                            required: true,
-                            where: {
-                                isActive: true,
-                            },
-                        },
-                    ],
-                },
-            ],
-
-            order: [
-                ["createdAt", "DESC"],
-                ["id", "DESC"],
-            ],
-
-            limit,
-            offset,
-            distinct: true,
-        });
-
+    const { count, rows: comments } = await ShortComment.findAndCountAll({
+        where: { shortId: short.id, parentCommentId: null },
+        include: [
+            ...getShortCommentAuthorInclude(),
+            getShortCommentRepliesInclude(),
+        ],
+        order: [["createdAt", "DESC"], ["id", "DESC"]],
+        limit,
+        offset: (page - 1) * limit,
+        distinct: true,
+    });
+    const totalComments = await ShortComment.count({
+        where: { shortId: short.id },
+    });
     const totalPages = Math.ceil(count / limit);
+    const commentsWithEngagement = await addCommentEngagementData(comments, actor);
 
     return res.status(200).json({
         success: true,
         message: "Comments fetched successfully",
         data: {
-            comments: comments.map((comment) => ({
-                ...comment.toJSON(),
-                isOwn: comment.candidateId === candidateProfile.id,
-            })),
+            comments: commentsWithEngagement,
             pagination: {
                 currentPage: page,
                 limit,
-                totalComments: count,
+                totalComments,
+                totalRootComments: count,
                 totalPages,
                 hasNextPage: page < totalPages,
                 hasPreviousPage: page > 1,
@@ -1167,25 +1306,109 @@ export const getShortComments = asyncHandler(async (req, res) => {
     });
 });
 
-
-export const updateShortComment = asyncHandler(async (req, res) => {
-    const { shortId, commentId } = req.params;
-    const { comment } = req.body;
-    const id = parsePositiveId(shortId);
-    const commentRecordId = parsePositiveId(commentId);
-
-    if (!id || !commentRecordId) {
-        return res.status(400).json({ success: false, message: "Invalid Short or comment ID" });
-    }
-
-    // 1. Validate comment
-    if (!comment || typeof comment !== "string" || !comment.trim()) {
+export const likeShortComment = asyncHandler(async (req, res) => {
+    const shortId = parsePositiveId(req.params.shortId);
+    const commentId = parsePositiveId(req.params.commentId);
+    const actor = await getShortActor(req);
+    if (!shortId || !commentId) {
         return res.status(400).json({
             success: false,
-            message: "Comment cannot be empty",
+            message: "Invalid Short or comment ID",
         });
     }
+    if (!actor) {
+        return res.status(404).json({
+            success: false,
+            message: `${req.user.role} profile not found`,
+        });
+    }
+    const comment = await ShortComment.findOne({
+        where: { id: commentId, shortId },
+        attributes: ["id"],
+        include: [{
+            model: Short,
+            as: "short",
+            attributes: ["id"],
+            where: { status: "PUBLISHED" },
+            required: true,
+        }],
+    });
+    if (!comment) {
+        return res.status(404).json({ success: false, message: "Comment not found" });
+    }
 
+    await ShortCommentLike.findOrCreate({
+        where: { commentId, ...actor },
+        defaults: { commentId, ...actor },
+    });
+    const likeCount = await ShortCommentLike.count({ where: { commentId } });
+    return res.status(200).json({
+        success: true,
+        message: "Comment liked successfully",
+        data: { commentId, liked: true, likeCount },
+    });
+});
+
+export const unlikeShortComment = asyncHandler(async (req, res) => {
+    const shortId = parsePositiveId(req.params.shortId);
+    const commentId = parsePositiveId(req.params.commentId);
+    const actor = await getShortActor(req);
+    if (!shortId || !commentId) {
+        return res.status(400).json({
+            success: false,
+            message: "Invalid Short or comment ID",
+        });
+    }
+    if (!actor) {
+        return res.status(404).json({
+            success: false,
+            message: `${req.user.role} profile not found`,
+        });
+    }
+    const comment = await ShortComment.findOne({
+        where: { id: commentId, shortId },
+        attributes: ["id"],
+        include: [{
+            model: Short,
+            as: "short",
+            attributes: ["id"],
+            where: { status: "PUBLISHED" },
+            required: true,
+        }],
+    });
+    if (!comment) {
+        return res.status(404).json({ success: false, message: "Comment not found" });
+    }
+
+    await ShortCommentLike.destroy({ where: { commentId, ...actor } });
+    const likeCount = await ShortCommentLike.count({ where: { commentId } });
+    return res.status(200).json({
+        success: true,
+        message: "Comment unliked successfully",
+        data: { commentId, liked: false, likeCount },
+    });
+});
+
+export const updateShortComment = asyncHandler(async (req, res) => {
+    const shortId = parsePositiveId(req.params.shortId);
+    const commentId = parsePositiveId(req.params.commentId);
+    const { comment } = req.body;
+    const actor = await getShortActor(req);
+    if (!shortId || !commentId) {
+        return res.status(400).json({
+            success: false,
+            message: "Invalid Short or comment ID",
+        });
+    }
+    if (!actor) {
+        return res.status(404).json({
+            success: false,
+            message: `${req.user.role} profile not found`,
+        });
+    }
+    if (typeof comment !== "string" || !comment.trim()) {
+        return res.status(400).json({ success: false, message: "Comment cannot be empty" });
+    }
     if (comment.trim().length > 2000) {
         return res.status(400).json({
             success: false,
@@ -1193,104 +1416,50 @@ export const updateShortComment = asyncHandler(async (req, res) => {
         });
     }
 
-    // 2. Find candidate profile
-    const candidateProfile = await CandidateProfile.findOne({
-        where: {
-            userId: req.user.id,
-        },
-    });
-
-    if (!candidateProfile) {
-        return res.status(404).json({
-            success: false,
-            message: "Candidate profile not found",
-        });
-    }
-
-    // 3. Find comment belonging to this candidate and short
     const existingComment = await ShortComment.findOne({
-        where: {
-            id: commentRecordId,
-            shortId: id,
-            candidateId: candidateProfile.id,
-        },
+        where: { id: commentId, shortId, ...actor },
     });
-
     if (!existingComment) {
         return res.status(404).json({
             success: false,
             message: "Comment not found or you are not authorized to edit it",
         });
     }
-
-    // 4. Update comment
-    await existingComment.update({
-        comment: comment.trim(),
+    await existingComment.update({ comment: comment.trim() });
+    const updatedComment = await ShortComment.findByPk(commentId, {
+        include: getShortCommentAuthorInclude(),
     });
-
-    // 5. Fetch updated comment with candidate details
-    const updatedComment = await ShortComment.findByPk(
-        existingComment.id,
-        {
-            include: [
-                {
-                    model: CandidateProfile,
-                    as: "candidate",
-                    attributes: ["id", "profileImage"],
-                    include: [
-                        {
-                            model: User,
-                            as: "user",
-                            attributes: ["id", "name"],
-                        },
-                    ],
-                },
-            ],
-        }
+    const [commentWithEngagement] = await addCommentEngagementData(
+        [updatedComment],
+        actor
     );
 
     return res.status(200).json({
         success: true,
         message: "Comment updated successfully",
-        data: {
-            comment: updatedComment,
-        },
+        data: { comment: commentWithEngagement },
     });
 });
 
-
 export const deleteShortComment = asyncHandler(async (req, res) => {
-    const { shortId, commentId } = req.params;
-    const id = parsePositiveId(shortId);
-    const commentRecordId = parsePositiveId(commentId);
-
-    if (!id || !commentRecordId) {
-        return res.status(400).json({ success: false, message: "Invalid Short or comment ID" });
-    }
-
-    // 1. Find candidate profile
-    const candidateProfile = await CandidateProfile.findOne({
-        where: {
-            userId: req.user.id,
-        },
-    });
-
-    if (!candidateProfile) {
-        return res.status(404).json({
+    const shortId = parsePositiveId(req.params.shortId);
+    const commentId = parsePositiveId(req.params.commentId);
+    const actor = await getShortActor(req);
+    if (!shortId || !commentId) {
+        return res.status(400).json({
             success: false,
-            message: "Candidate profile not found",
+            message: "Invalid Short or comment ID",
         });
     }
-
-    // 2. Find comment belonging to this candidate and short
+    if (!actor) {
+        return res.status(404).json({
+            success: false,
+            message: `${req.user.role} profile not found`,
+        });
+    }
     const existingComment = await ShortComment.findOne({
-        where: {
-            id: commentRecordId,
-            shortId: id,
-            candidateId: candidateProfile.id,
-        },
+        where: { id: commentId, shortId, ...actor },
     });
-
     if (!existingComment) {
         return res.status(404).json({
             success: false,
@@ -1298,9 +1467,7 @@ export const deleteShortComment = asyncHandler(async (req, res) => {
         });
     }
 
-    // 3. Delete comment
     await existingComment.destroy();
-
     return res.status(200).json({
         success: true,
         message: "Comment deleted successfully",
